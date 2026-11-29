@@ -360,6 +360,22 @@ body.dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; 
 body.dragging .veh-card, body.dragging .pool { transition: outline-color .1s; }
 .notice.carry { position: sticky; top: calc(var(--topbar-h, 60px)); z-index: 5; display: flex; align-items: center; gap: 4px; }
 
+/* ---------- seats ---------- */
+.tag.part { background: var(--green-soft); color: var(--green-ink); }
+.tag.soft { background: none; border: 1px solid var(--line); font-weight: 600; color: var(--ink-3); }
+.drug-name .tag { margin-left: 6px; vertical-align: middle; }
+.seat-grid { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.seat-row { display: flex; align-items: center; gap: 6px; }
+.seat-row .row-label { flex: none; width: 26px; font-size: 11px; font-weight: 700; color: var(--ink-3); text-align: center; }
+.seat-row.front .row-label { color: var(--green-ink); }
+.seat-row.over .row-label { color: var(--red); }
+.seat-row > .seat, .seat-row > .chip.person { flex: 1 1 0; min-width: 0; justify-content: center; overflow: hidden; text-overflow: ellipsis; }
+.seat-row > .chip.person small { display: none; }
+.seat.vacant { min-height: 38px; border: 1px dashed var(--line); border-radius: 999px; background: none; color: var(--ink-3); font-size: 12px; font-weight: 600; }
+.seat.vacant.wheel { border-style: solid; color: var(--ink-2); }
+.seat-row.over > .chip.person { border-color: var(--red); }
+.seat.drop-hover, .chip.person.drop-hover { outline: 3px solid var(--green); outline-offset: -2px; }
+
 /* ---------- drug list: folding + select mode ---------- */
 .fold-row { display: flex; justify-content: space-between; align-items: center; padding: 2px 2px 0; font-size: 12px; }
 .group-h { cursor: pointer; user-select: none; display: flex; align-items: center; gap: 8px; }
@@ -465,7 +481,7 @@ body.has-select-bar .view { padding-bottom: calc(var(--tabbar-h) + 120px + env(s
 <input type="file" id="pick-gallery" accept="image/*" multiple hidden>
 <input type="file" id="pick-json" accept=".json,application/json" hidden>
 <script>
-window.MEDKIT_CONFIG = { mode: 'web', build: '20261108204944', webBaseUrl: 'https://plan-t-kty.github.io/medkit-web/', tesseract: {
+window.MEDKIT_CONFIG = { mode: 'web', build: '20261130070355', webBaseUrl: 'https://plan-t-kty.github.io/medkit-web/', tesseract: {
   lib: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
   workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
   corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1',
@@ -2167,8 +2183,11 @@ function exportData(type) {
     filename = '수하물리스트_' + ds + '.xlsx';
   } else if (type === 'domestic') {
     payload = {
-      people: sortedPeople(livePeople()).map(function (p) { var v = vehicleOf(p.id); return { name: p.name, role: p.role || '', phone: p.phone || '', vehicle: v ? v.name : '', memo: p.memo || '' }; }),
-      vehicles: liveVehicles().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ko', { numeric: true }); }).map(function (v) { return { name: v.name, capacity: v.capacity, load: vehicleLoad(v), driver: v.driver ? nameOf(v.driver) : '', seats: (v.seats || []).map(nameOf).filter(Boolean), memo: v.memo || '' }; })
+      people: sortedPeople(livePeople()).map(function (p) { var v = vehicleOf(p.id); return { name: p.name, part: p.part || '', role: p.role || '', gender: p.gender || '', ageGroup: ageGroupOf(p) || '', driver: p.driver ? '운전' : '', carsick: p.carsick ? '멀미' : '', phone: p.phone || '', vehicle: v ? v.name : '', memo: p.memo || '' }; }),
+      vehicles: liveVehicles().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ko', { numeric: true }); }).map(function (v) {
+        var map = seatMapOf(v), rows = vehicleRows(v), idx = 0, rowText = [];
+        rows.forEach(function (n, r) { var names = []; for (var k = 0; k < n; k++, idx++) { var p = map[idx] ? personById(map[idx]) : null; names.push(p ? ((idx === 0 ? '🚗' : '') + p.name + (p.carsick ? '🤢' : '')) : '빈자리'); } rowText.push((r === 0 ? '앞' : (r + 1) + '열') + ': ' + names.join(' · ')); });
+        return { name: v.name, capacity: v.capacity, load: vehicleLoad(v), luggage: v.luggage, driver: v.driver ? nameOf(v.driver) : '', seats: (v.seats || []).map(nameOf).filter(Boolean), rows: rowText.join('\n'), memo: v.memo || '' }; })
     };
     filename = '명단_차량배치_' + ds + '.xlsx';
   } else {
@@ -2389,25 +2408,161 @@ function openChangePassword() {
   });
 }
 
-/* domestic.js — 국내 탭: 명단(roster) + 차량 배치(vehicle seating). Names are dragged (swiped) or tapped into vehicles. */
+/* domestic.js — 국내 탭: 명단(roster) + 차량 배치(seat-level vehicle seating with automatic assignment). */
 'use strict';
 
 var ROLE_OPTIONS = ['의사', '치과의사', '한의사', '약사', '간호사', '진료보조', '통역', '운전', '봉사자', '인솔', '아동사역', '찬양', '학생', '기타'];
+var PART_OPTIONS = ['의료', '다음세대', '이미용', '치과', '식품', '찬양', '기타'];
+var AGE_GROUPS = ['10대', '20대', '30대', '40대', '50대', '60대+'];
 
 function personById(id) { return DB.people.filter(function (p) { return p.id === id && !p.deleted; })[0] || null; }
 function nameOf(id) { var p = personById(id); return p ? p.name : ''; }
-function vehicleOf(personId) { return liveVehicles().filter(function (v) { return v.driver === personId || (v.seats || []).indexOf(personId) >= 0; })[0] || null; }
-function vehicleLoad(v) { return (v.driver && personById(v.driver) ? 1 : 0) + (v.seats || []).filter(personById).length; }
-function unassignedPeople() { return livePeople().filter(function (p) { return !vehicleOf(p.id); }); }
-/** save a vehicle; names are copied in so the Google Sheet stays readable */
+function ageGroupOf(p) { if (p.ageGroup) return p.ageGroup; var a = Number(p.age); if (!a) return ''; return a >= 60 ? '60대+' : (Math.floor(a / 10) * 10) + '대'; }
+function roleRank(role) { var i = ROLE_OPTIONS.indexOf(role || ''); return i < 0 ? ROLE_OPTIONS.length : i; }
+function partRank(part) { var i = PART_OPTIONS.indexOf(part || ''); return i < 0 ? PART_OPTIONS.length : i; }
+function sortedPeople(list) {
+  return list.slice().sort(function (a, b) { return partRank(a.part) - partRank(b.part) || (a.part || '').localeCompare(b.part || '', 'ko') || roleRank(a.role) - roleRank(b.role) || a.name.localeCompare(b.name, 'ko'); });
+}
+
+/* ------------------------------------------------------------------ seats */
+// A vehicle has `capacity` seats laid out in rows (`layout`, e.g. "2-2-3-2"; the first row holds the driver at index 0).
+// `seatMap[i]` is the id of the person in seat i ('' = empty); people beyond capacity are "초과". `driver`/`seats`/names are kept for the sheet.
+function defaultLayout(cap) {
+  var known = { 2: '2', 3: '3', 4: '2-2', 5: '2-3', 6: '2-2-2', 7: '2-2-3', 8: '2-3-3', 9: '2-2-3-2', 10: '2-2-3-3', 11: '2-3-3-3', 12: '3-3-3-3', 13: '2-3-3-3-2', 14: '2-3-3-3-3', 15: '3-3-3-3-3', 16: '2-2-3-3-3-3' };
+  cap = Number(cap) || 0;
+  if (known[cap]) return known[cap];
+  if (cap <= 0) return '';
+  var rows = [2], left = cap - 2; while (left > 0) { rows.push(Math.min(3, left)); left -= 3; }
+  return rows.join('-');
+}
+function parseLayout(s) { return String(s || '').split(/[-,\s]+/).map(function (x) { return parseInt(x, 10); }).filter(function (n) { return n > 0; }); }
+function vehicleRows(v) {
+  var cap = Number(v.capacity) || 0, rows = parseLayout(v.layout);
+  var sum = rows.reduce(function (a, b) { return a + b; }, 0);
+  if (!rows.length || sum !== cap) rows = parseLayout(defaultLayout(cap));
+  return rows;
+}
+function seatMapOf(v) {
+  var cap = Number(v.capacity) || 0, map = Array.isArray(v.seatMap) ? v.seatMap.slice() : null;
+  if (!map) { map = []; map[0] = v.driver || ''; (v.seats || []).forEach(function (id, i) { map[i + 1] = id; }); }
+  for (var i = 0; i < cap; i++) if (!map[i]) map[i] = '';
+  map = map.map(function (id) { return id && personById(id) ? id : ''; });
+  // trim trailing empties beyond capacity, drop duplicates
+  var seen = {}; map = map.map(function (id) { if (!id) return ''; if (seen[id]) return ''; seen[id] = 1; return id; });
+  while (map.length > cap && !map[map.length - 1]) map.pop();
+  return map;
+}
+function frontSeatCount(v) { var rows = vehicleRows(v); return rows.length ? rows[0] : 2; }
+function vehicleOf(personId) { return liveVehicles().filter(function (v) { return seatMapOf(v).indexOf(personId) >= 0; })[0] || null; }
+function seatIndexOf(v, personId) { return seatMapOf(v).indexOf(personId); }
+function vehicleLoad(v) { return seatMapOf(v).filter(Boolean).length; }
+function unassignedPeople() { var placed = {}; liveVehicles().forEach(function (v) { seatMapOf(v).forEach(function (id) { if (id) placed[id] = 1; }); }); return livePeople().filter(function (p) { return !placed[p.id]; }); }
+/** save a vehicle; driver/seats/names are derived from the seat map so the Google Sheet stays readable */
 function saveVehicle(v) {
-  v.seats = (v.seats || []).filter(function (id) { return personById(id) && id !== v.driver; });
+  v.seatMap = seatMapOf(v);
+  v.driver = v.seatMap[0] || '';
+  v.seats = v.seatMap.slice(1).filter(Boolean);
   v.driverName = v.driver ? nameOf(v.driver) : '';
   v.seatNames = v.seats.map(nameOf);
   putRecord('vehicles', v);
 }
-function roleRank(role) { var i = ROLE_OPTIONS.indexOf(role || ''); return i < 0 ? ROLE_OPTIONS.length : i; }
-function sortedPeople(list) { return list.slice().sort(function (a, b) { return roleRank(a.role) - roleRank(b.role) || (a.role || '').localeCompare(b.role || '', 'ko') || a.name.localeCompare(b.name, 'ko'); }); }
+function removeFromVehicles(personId, exceptVehicleId) {
+  var changed = [];
+  liveVehicles().forEach(function (v) {
+    if (v.id === exceptVehicleId) return;
+    var map = seatMapOf(v), i = map.indexOf(personId);
+    if (i >= 0) { map[i] = ''; v.seatMap = map; changed.push(v); }
+  });
+  return changed;
+}
+/** put a person in a vehicle: a specific seat (swapping with whoever sits there), or the first free seat */
+function placePerson(personId, vehicleId, seatIndex) {
+  var p = personById(personId); if (!p) { UI.carry = null; refreshDomestic(); return; }
+  var target = vehicleId ? liveVehicles().filter(function (v) { return v.id === vehicleId; })[0] : null;
+  var changed = removeFromVehicles(personId, target ? target.id : null);
+  if (target) {
+    var map = seatMapOf(target), cap = Number(target.capacity) || 0, from = map.indexOf(personId);
+    if (from >= 0) map[from] = '';
+    if (seatIndex == null || seatIndex < 0) {
+      seatIndex = -1;
+      for (var i = 1; i < cap; i++) if (!map[i]) { seatIndex = i; break; }               // first free passenger seat
+      if (seatIndex < 0 && !map[0] && p.driver) seatIndex = 0;                              // or the wheel, for a driver
+      if (seatIndex < 0) seatIndex = Math.max(cap, map.length);                              // over capacity
+    }
+    var occupant = map[seatIndex] || '';
+    map[seatIndex] = personId;
+    if (occupant && occupant !== personId) {
+      if (from >= 0 && from !== seatIndex) map[from] = occupant;                              // swap seats
+      else { var free = -1; for (var j = 1; j < cap; j++) if (!map[j]) { free = j; break; } if (free >= 0) map[free] = occupant; else map.push(occupant); }
+    }
+    target.seatMap = map; if (changed.indexOf(target) < 0) changed.push(target);
+  }
+  changed.forEach(saveVehicle);
+  UI.carry = null; refreshDomestic();
+  if (target) { var load = vehicleLoad(target), tcap = Number(target.capacity) || 0; toast(p.name + ' → ' + target.name + (seatIndex === 0 ? ' 운전석' : '') + (tcap && load > tcap ? ' · 정원 초과!' : '')); }
+  else if (changed.length) toast(p.name + ' 내림');
+}
+function assignPerson(personId, vehicleId) { placePerson(personId, vehicleId, null); }
+
+/* ------------------------------------------------------------------ automatic seating */
+/**
+ * 1) drivers first: a vehicle keeps the driver it has; empty wheels get people marked 운전 가능.
+ * 2) passengers are grouped by 파트 (largest group first) and sent to the vehicle whose driver/occupants share the part,
+ *    then gender, then age group; a group that does not fit is split along gender/age so each chunk stays alike.
+ * 3) inside a vehicle: front seats go to people who get carsick, then rows are filled part → gender → age.
+ */
+function autoAssign(opts) {
+  opts = opts || {};
+  var vehicles = liveVehicles().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ko', { numeric: true }); });
+  var people = livePeople(), placed = {};
+  var plan = vehicles.map(function (v) { var cap = Number(v.capacity) || 0; var cur = seatMapOf(v); var driver = (!opts.redoDrivers && cur[0]) ? cur[0] : ''; if (driver) placed[driver] = 1; return { v: v, cap: cap, driver: driver, pax: [] }; });
+  // 1. drivers
+  var drivers = people.filter(function (p) { return p.driver && !placed[p.id]; }).sort(function (a, b) { return (b.role === '운전') - (a.role === '운전'); });
+  plan.forEach(function (pl) { if (pl.driver || !pl.cap) return; var d = drivers.shift(); if (d) { pl.driver = d.id; placed[d.id] = 1; } });
+  // 2. passengers by part
+  var rest = people.filter(function (p) { return !placed[p.id]; });
+  var groups = {}, order = [];
+  rest.forEach(function (p) { var k = p.part || ''; if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(p); });
+  order.sort(function (a, b) { return groups[b].length - groups[a].length || partRank(a) - partRank(b); });
+  var free = function (pl) { return pl.cap - (pl.driver ? 1 : 0) - pl.pax.length; };
+  var leftover = [];
+  order.forEach(function (k) {
+    var g = groups[k].slice().sort(function (a, b) { return (a.gender || '').localeCompare(b.gender || '') || AGE_GROUPS.indexOf(ageGroupOf(a)) - AGE_GROUPS.indexOf(ageGroupOf(b)) || a.name.localeCompare(b.name, 'ko'); });
+    while (g.length) {
+      var best = null, bestScore = -Infinity, lead = g[0];
+      plan.forEach(function (pl) {
+        var f = free(pl); if (f <= 0) return;
+        var s = 0, d = pl.driver ? personById(pl.driver) : null;
+        if (d && k && d.part === k) s += 100;
+        if (d && d.gender && d.gender === lead.gender) s += 3;
+        if (d && ageGroupOf(d) && ageGroupOf(d) === ageGroupOf(lead)) s += 1;
+        pl.pax.forEach(function (id) { var o = personById(id); if (!o) return; if (k && o.part === k) s += 10; if (o.gender && o.gender === lead.gender) s += 3; if (ageGroupOf(o) && ageGroupOf(o) === ageGroupOf(lead)) s += 1; });
+        if (f >= g.length) s += 50;                       // whole group fits
+        else s += Math.min(f, g.length) * 2;              // otherwise prefer the roomier vehicle
+        s += f * 0.01;
+        if (s > bestScore) { bestScore = s; best = pl; }
+      });
+      if (!best) { leftover = leftover.concat(g); break; }
+      var take = Math.min(free(best), g.length);
+      g.splice(0, take).forEach(function (p) { best.pax.push(p.id); placed[p.id] = 1; });
+    }
+  });
+  // 3. seats inside each vehicle
+  var moved = 0;
+  plan.forEach(function (pl) {
+    var v = pl.v, cap = pl.cap, rows = vehicleRows(v), front = rows.length ? rows[0] - 1 : 1;
+    var pax = pl.pax.map(personById).filter(Boolean);
+    var rank = function (p) { return [partRank(p.part), p.part || '', p.gender || '', AGE_GROUPS.indexOf(ageGroupOf(p)), p.name].join('|'); };
+    var sick = pax.filter(function (p) { return p.carsick; }).sort(function (a, b) { return rank(a) < rank(b) ? -1 : 1; });
+    var others = pax.filter(function (p) { return !p.carsick; }).sort(function (a, b) { return rank(a) < rank(b) ? -1 : 1; });
+    var ordered = sick.concat(others); // carsick people take the front seats first, then the next rows
+    var map = []; map[0] = pl.driver || '';
+    var idx = 1; ordered.forEach(function (p) { while (idx < cap && map[idx]) idx++; map[idx++] = p.id; });
+    for (var i = 0; i < cap; i++) if (!map[i]) map[i] = '';
+    v.seatMap = map; saveVehicle(v); moved += vehicleLoad(v);
+  });
+  return { placed: moved, leftover: leftover, vehicles: plan.length, noDriver: plan.filter(function (pl) { return pl.cap && !pl.driver; }).length };
+}
 
 /* ------------------------------------------------------------------ tab */
 function renderDomestic(root) {
@@ -2426,6 +2581,16 @@ function renderDomestic(root) {
 function refreshDomestic() { var root = qs('#view'); if (root && UI.tab === 'domestic') renderDomestic(root); }
 
 /* ------------------------------------------------------------------ 명단 */
+function personTags(p, compact) {
+  var t = [];
+  if (p.part) t.push(h('span', { class: 'tag part' }, p.part));
+  if (p.role && !compact) t.push(h('span', { class: 'tag' }, p.role));
+  var ga = [p.gender, ageGroupOf(p) || (p.age ? p.age + '세' : '')].filter(Boolean).join(' ');
+  if (ga) t.push(h('span', { class: 'tag soft' }, ga));
+  if (p.driver) t.push(h('span', { class: 'tag soft' }, '🚗 운전'));
+  if (p.carsick) t.push(h('span', { class: 'tag soft' }, '🤢 멀미'));
+  return t;
+}
 function renderPeople(body) {
   body.innerHTML = '';
   var people = sortedPeople(livePeople());
@@ -2436,26 +2601,28 @@ function renderPeople(body) {
     people.length ? h('button', { class: 'chip select-chip' + (pickActive('people') ? ' on' : ''), style: 'margin-left:auto', onclick: function () { pickToggleMode('people', 'domestic', refreshDomestic); } }, pickActive('people') ? '선택 끝' : '☑ 선택') : null));
   if (!people.length) {
     body.appendChild(h('div', { class: 'empty' }, h('h2', null, '아직 명단이 없어요'),
-      h('p', null, '참가자 이름을 넣어 두면 차량 배치표에서 이름을 끌어다 태울 수 있어요. 카톡 명단을 그대로 복사해서 "여러 명 붙여넣기"에 넣는 게 제일 빨라요.')));
+      h('p', null, '이름·파트·성별·연령대·운전 가능·멀미 여부를 넣어 두면 차량 배치를 자동으로 짤 수 있어요. 카톡 명단을 그대로 복사해서 "여러 명 붙여넣기"에 넣는 게 제일 빨라요.')));
     return;
   }
-  var byRole = {}, order = [];
-  people.forEach(function (p) { var r = p.role || '역할 없음'; if (!byRole[r]) { byRole[r] = []; order.push(r); } byRole[r].push(p); });
+  var byPart = {}, order = [];
+  people.forEach(function (p) { var k = p.part || '파트 없음'; if (!byPart[k]) { byPart[k] = []; order.push(k); } byPart[k].push(p); });
+  var missing = people.filter(function (p) { return !p.gender || !ageGroupOf(p) || !p.part; }).length;
+  if (missing) body.appendChild(h('div', { class: 'notice', style: 'margin-top:10px' }, missing + '명은 파트·성별·연령대가 비어 있어요 — 채워 두면 자동 배치가 더 잘 됩니다.'));
   var list = h('div', { class: 'list' });
-  order.forEach(function (r) {
-    list.appendChild(h('div', { class: 'group-h' }, h('span', { class: 'gh-name' }, r), h('span', { class: 'cnt' }, byRole[r].length + '명')));
-    byRole[r].forEach(function (p) {
+  order.forEach(function (k) {
+    list.appendChild(h('div', { class: 'group-h' }, h('span', { class: 'gh-name' }, k), h('span', { class: 'cnt' }, byPart[k].length + '명')));
+    byPart[k].forEach(function (p) {
       var v = vehicleOf(p.id);
       if (pickActive('people')) {
         var on = !!UI.pick.ids[p.id];
         list.appendChild(h('div', { class: 'card person-card sel-card' + (on ? ' picked' : ''), role: 'button', onclick: function () { pickToggle(p.id, refreshDomestic); } },
           h('div', { class: 'sel-left' }, h('input', { type: 'checkbox', class: 'sel', checked: on, onclick: function (e) { e.stopPropagation(); pickToggle(p.id, refreshDomestic); } }),
-            h('div', null, h('div', { class: 'drug-name' }, p.name, p.role ? h('span', { class: 'tag' }, p.role) : null), h('div', { class: 'drug-sub' }, p.phone ? h('span', null, p.phone) : null, v ? h('span', { class: 'veh-tag' }, '🚐 ' + v.name) : null)))));
+            h('div', null, h('div', { class: 'drug-name' }, p.name, personTags(p, true)), h('div', { class: 'drug-sub' }, p.phone ? h('span', null, p.phone) : null, v ? h('span', { class: 'veh-tag' }, '🚐 ' + v.name) : null)))));
         return;
       }
       list.appendChild(h('button', { class: 'card person-card', onclick: function () { openPersonSheet(p); } },
         h('div', { class: 'drug-row' },
-          h('div', null, h('div', { class: 'drug-name' }, p.name, p.role ? h('span', { class: 'tag' }, p.role) : null),
+          h('div', null, h('div', { class: 'drug-name' }, p.name, personTags(p, false)),
             h('div', { class: 'drug-sub' }, p.phone ? h('span', null, p.phone) : null, p.memo ? h('span', null, p.memo) : null, v ? h('span', { class: 'veh-tag' }, '🚐 ' + v.name) : null)))));
     });
   });
@@ -2468,12 +2635,15 @@ function renderPeople(body) {
       onCancel: function () { UI.pick = null; removeSelectBar(); refreshDomestic(); } });
   }
 }
+function dropPeopleFromVehicles(ids) {
+  liveVehicles().forEach(function (v) { var map = seatMapOf(v), ch = false; map = map.map(function (id) { if (id && ids[id]) { ch = true; return ''; } return id; }); if (ch) { v.seatMap = map; saveVehicle(v); } });
+}
 function bulkDeletePeople() {
   var picked = livePeople().filter(function (p) { return UI.pick && UI.pick.ids[p.id]; }); if (!picked.length) return;
   confirmSheet('선택한 참가자 삭제', picked.length + '명을 명단에서 지웁니다. 차량 배치에서도 빠져요.\n' + picked.slice(0, 10).map(function (p) { return p.name; }).join(', ') + (picked.length > 10 ? ' 외 ' + (picked.length - 10) + '명' : ''), '삭제', true).then(function (ok) {
     if (!ok) return;
     var copies = picked.map(function (p) { return JSON.parse(JSON.stringify(p)); }), ids = {}; picked.forEach(function (p) { ids[p.id] = 1; });
-    liveVehicles().forEach(function (v) { if (ids[v.driver] || (v.seats || []).some(function (x) { return ids[x]; })) { if (ids[v.driver]) v.driver = ''; v.seats = (v.seats || []).filter(function (x) { return !ids[x]; }); saveVehicle(v); } });
+    dropPeopleFromVehicles(ids);
     picked.forEach(function (p) { removeRecord('people', p.id); });
     UI.pick = null; removeSelectBar(); refreshDomestic();
     toast(picked.length + '명 삭제됨', { label: '되돌리기', fn: function () { restoreRecords('people', copies); refreshDomestic(); toast('되돌렸어요 (차량 배치는 다시 해주세요)'); } });
@@ -2481,7 +2651,10 @@ function bulkDeletePeople() {
 }
 function rosterText() {
   var lines = ['[명단] ' + livePeople().length + '명'];
-  sortedPeople(livePeople()).forEach(function (p, i) { lines.push((i + 1) + '. ' + p.name + (p.role ? ' (' + p.role + ')' : '') + (p.phone ? ' ' + p.phone : '')); });
+  sortedPeople(livePeople()).forEach(function (p, i) {
+    var bits = [p.part, p.role, [p.gender, ageGroupOf(p)].filter(Boolean).join(' '), p.driver ? '운전' : '', p.carsick ? '멀미' : ''].filter(Boolean);
+    lines.push((i + 1) + '. ' + p.name + (bits.length ? ' (' + bits.join(', ') + ')' : '') + (p.phone ? ' ' + p.phone : ''));
+  });
   return lines.join('\n');
 }
 function copyText(text, msg) {
@@ -2494,26 +2667,48 @@ function fallbackCopy(text, done) {
   try { document.execCommand('copy'); done(); } catch (e) { toast('복사가 안 되네요 — 길게 눌러 복사하세요'); }
   ta.remove();
 }
-
+/** a row of toggle chips (single choice when `single`, or a boolean) */
+function chipRow(options, value, onPick) {
+  var row = h('div', { class: 'chips', style: 'margin-top:6px' });
+  options.forEach(function (o) {
+    var b = h('button', { type: 'button', class: 'chip sm' + (o.value === value ? ' on' : ''), onclick: function () { var next = o.value === value ? '' : o.value; value = next; onPick(next); qsa('.chip', row).forEach(function (c, i) { c.classList.toggle('on', options[i].value === value); }); } }, o.label);
+    row.appendChild(b);
+  });
+  return row;
+}
 function openPersonSheet(p) {
   var edit = !!p;
-  var m = edit ? JSON.parse(JSON.stringify(p)) : { id: uid(), name: '', role: '', phone: '', memo: '', createdAt: nowIso() };
+  var m = edit ? JSON.parse(JSON.stringify(p)) : { id: uid(), name: '', part: '', role: '', gender: '', age: null, ageGroup: '', driver: false, carsick: false, phone: '', memo: '', createdAt: nowIso() };
   openSheet({
     title: edit ? '참가자 수정' : '참가자 추가',
     render: function (c) {
+      var b = c.body;
+      b.appendChild(h('div', { class: 'field' }, h('label', null, '이름'), h('input', { id: 'p-name', value: m.name, placeholder: '예: 김태연', autocomplete: 'off', oninput: function (e) { m.name = e.target.value; } })));
+      var parts = uniq(PART_OPTIONS.concat(livePeople().map(function (x) { return x.part; })));
+      b.appendChild(h('div', { class: 'field' }, h('label', null, '파트 ', h('span', { class: 'hint' }, '같은 파트끼리 같은 차')),
+        h('input', { id: 'p-part', value: m.part || '', list: 'part-list', placeholder: '예: 의료', autocomplete: 'off', oninput: function (e) { m.part = e.target.value; } }),
+        h('datalist', { id: 'part-list' }, parts.map(function (r) { return h('option', { value: r }); })),
+        chipRow(PART_OPTIONS.map(function (x) { return { value: x, label: x }; }), m.part || '', function (v) { m.part = v; qs('#p-part').value = v; })));
+      b.appendChild(h('div', { class: 'grid-2' },
+        h('div', { class: 'field' }, h('label', null, '성별'), chipRow([{ value: '남', label: '남' }, { value: '여', label: '여' }], m.gender || '', function (v) { m.gender = v; })),
+        h('div', { class: 'field' }, h('label', null, '나이 ', h('span', { class: 'hint' }, '또는 연령대')),
+          h('input', { id: 'p-age', value: m.age || '', inputmode: 'numeric', placeholder: '예: 34', oninput: function (e) { m.age = e.target.value ? Number(e.target.value) : null; if (m.age) { m.ageGroup = ''; var ag = ageGroupOf(m); qsa('#p-agegroup .chip').forEach(function (ch) { ch.classList.toggle('on', ch.textContent === ag); }); } } }))));
+      var agRow = chipRow(AGE_GROUPS.map(function (x) { return { value: x, label: x }; }), ageGroupOf(m), function (v) { m.ageGroup = v; if (v) { m.age = null; qs('#p-age').value = ''; } });
+      agRow.id = 'p-agegroup'; b.appendChild(h('div', { class: 'field', style: 'margin-top:0' }, agRow));
+      b.appendChild(h('div', { class: 'grid-2' },
+        h('div', { class: 'field' }, h('label', null, '운전'), chipRow([{ value: 'y', label: '🚗 운전 가능' }], m.driver ? 'y' : '', function (v) { m.driver = v === 'y'; })),
+        h('div', { class: 'field' }, h('label', null, '멀미'), chipRow([{ value: 'y', label: '🤢 멀미 있음' }], m.carsick ? 'y' : '', function (v) { m.carsick = v === 'y'; }))));
       var roles = uniq(ROLE_OPTIONS.concat(livePeople().map(function (x) { return x.role; })));
-      c.body.appendChild(h('div', { class: 'field' }, h('label', null, '이름'), h('input', { id: 'p-name', value: m.name, placeholder: '예: 김태연', autocomplete: 'off', oninput: function (e) { m.name = e.target.value; } })));
-      c.body.appendChild(h('div', { class: 'field' }, h('label', null, '역할'),
+      b.appendChild(h('div', { class: 'field' }, h('label', null, '역할 ', h('span', { class: 'hint' }, '선택')),
         h('input', { id: 'p-role', value: m.role, list: 'role-list', placeholder: '예: 약사', autocomplete: 'off', oninput: function (e) { m.role = e.target.value; } }),
-        h('datalist', { id: 'role-list' }, roles.map(function (r) { return h('option', { value: r }); })),
-        h('div', { class: 'chips', style: 'margin-top:6px' }, ROLE_OPTIONS.slice(0, 9).map(function (r) { return h('button', { type: 'button', class: 'chip sm', onclick: function () { m.role = r; qs('#p-role').value = r; } }, r); }))));
-      c.body.appendChild(h('div', { class: 'grid-2' },
+        h('datalist', { id: 'role-list' }, roles.map(function (r) { return h('option', { value: r }); }))));
+      b.appendChild(h('div', { class: 'grid-2' },
         h('div', { class: 'field' }, h('label', null, '연락처'), h('input', { value: m.phone, inputmode: 'tel', placeholder: '010-', oninput: function (e) { m.phone = e.target.value; } })),
         h('div', { class: 'field' }, h('label', null, '메모'), h('input', { value: m.memo, placeholder: '예: 둘째 날 합류', oninput: function (e) { m.memo = e.target.value; } }))));
-      if (edit) c.body.appendChild(h('button', { class: 'btn danger', style: 'margin-top:4px', onclick: function () {
+      if (edit) b.appendChild(h('button', { class: 'btn danger', style: 'margin-top:4px', onclick: function () {
         confirmSheet('참가자 삭제', m.name + ' 님을 명단에서 지웁니다. 차량 배치에서도 빠져요.', '삭제', true).then(function (ok) {
           if (!ok) return;
-          liveVehicles().forEach(function (v) { if (v.driver === m.id || (v.seats || []).indexOf(m.id) >= 0) { if (v.driver === m.id) v.driver = ''; v.seats = (v.seats || []).filter(function (x) { return x !== m.id; }); saveVehicle(v); } });
+          var ids = {}; ids[m.id] = 1; dropPeopleFromVehicles(ids);
           removeRecord('people', m.id); c.close(); refreshDomestic(); toast('지웠어요');
         });
       } }, '명단에서 삭제'));
@@ -2523,30 +2718,38 @@ function openPersonSheet(p) {
       c.foot.appendChild(h('button', { class: 'btn', onclick: function () { c.close(); } }, '취소'));
       c.foot.appendChild(h('button', { class: 'btn primary', onclick: function () {
         m.name = (m.name || '').trim(); if (!m.name) { toast('이름을 입력하세요'); return; }
-        m.role = (m.role || '').trim(); m.phone = (m.phone || '').trim(); m.memo = (m.memo || '').trim();
+        m.part = (m.part || '').trim(); m.role = (m.role || '').trim(); m.phone = (m.phone || '').trim(); m.memo = (m.memo || '').trim();
+        if (m.age) m.ageGroup = ageGroupOf({ age: m.age });
         putRecord('people', m);
-        liveVehicles().forEach(function (v) { if (v.driver === m.id || (v.seats || []).indexOf(m.id) >= 0) saveVehicle(v); }); // refresh the names kept in vehicles
+        liveVehicles().forEach(function (v) { if (seatIndexOf(v, m.id) >= 0) saveVehicle(v); }); // refresh the names kept in vehicles
         c.close(); refreshDomestic(); toast(edit ? '수정했어요' : m.name + ' 추가됨');
       } }, edit ? '저장' : '추가'));
     }
   });
 }
 
-/** one person per line: "이름 역할 연락처" in any order-ish (role recognized from the list, phone by digits) */
+/** one person per line: "이름 파트 성별 나이 운전 멀미 역할 연락처" in any order (words are recognized, the rest becomes memo) */
 function parsePeopleText(text) {
   var out = [];
   String(text || '').split(/\r?\n/).forEach(function (line) {
     var t = line.replace(/^\s*(\d+[.)]|[-•·*])\s*/, '').trim(); // drop numbering / bullets
     if (!t) return;
-    var parts = t.split(/[\t,|/]+|\s+/).filter(Boolean), name = '', role = '', phone = '', memo = [];
+    var parts = t.split(/[\t,|/]+|\s+/).filter(Boolean), p = { name: '', part: '', role: '', gender: '', age: null, ageGroup: '', driver: false, carsick: false, phone: '', memo: [] };
     parts.forEach(function (w) {
-      var cleaned = w.replace(/^[(\[]|[)\]]$/g, '');
-      if (/^0\d{1,2}-?\d{3,4}-?\d{4}$/.test(cleaned)) phone = cleaned;
-      else if (!name) name = cleaned;
-      else if (!role && (ROLE_OPTIONS.indexOf(cleaned) >= 0 || /(의사|약사|간호|선생|목사|전도사|집사|권사|장로|학생|봉사|통역|운전|인솔)/.test(cleaned))) role = cleaned;
-      else memo.push(cleaned);
+      var c = w.replace(/^[(\[]|[)\]]$/g, '');
+      if (/^0\d{1,2}-?\d{3,4}-?\d{4}$/.test(c)) p.phone = c;
+      else if (!p.name) p.name = c;
+      else if (/^(남|여|남자|여자|M|F|m|f)$/.test(c)) p.gender = /^(남|남자|M|m)$/.test(c) ? '남' : '여';
+      else if (/^\d{1,2}세?$/.test(c) && parseInt(c, 10) >= 5 && parseInt(c, 10) < 100) p.age = parseInt(c, 10);
+      else if (/^[1-6]0대\+?$/.test(c)) p.ageGroup = c === '60대' ? '60대+' : c;
+      else if (/^(운전|운전가능|운전자|driver)$/i.test(c)) p.driver = true;
+      else if (/^멀미(있음|함)?$/.test(c)) p.carsick = true;
+      else if (/^멀미없음$/.test(c)) p.carsick = false;
+      else if (!p.part && (PART_OPTIONS.indexOf(c) >= 0 || /파트$/.test(c))) p.part = c.replace(/파트$/, '');
+      else if (!p.role && (ROLE_OPTIONS.indexOf(c) >= 0 || /(의사|약사|간호|선생|목사|전도사|집사|권사|장로|학생|봉사|통역|인솔)/.test(c))) p.role = c;
+      else p.memo.push(c);
     });
-    if (name) out.push({ name: name, role: role, phone: phone, memo: memo.join(' ') });
+    if (p.name) { p.memo = p.memo.join(' '); out.push(p); }
   });
   return out;
 }
@@ -2555,9 +2758,9 @@ function openPastePeople() {
   openSheet({
     title: '여러 명 붙여넣기',
     render: function (c) {
-      c.body.appendChild(h('p', { class: 'muted', style: 'font-size:14px;margin:4px 0 8px' }, '한 줄에 한 명씩. 이름 뒤에 역할·연락처를 띄어 쓰면 알아서 나눠요. 카톡 명단을 그대로 붙여넣어도 됩니다.'));
+      c.body.appendChild(h('p', { class: 'muted', style: 'font-size:14px;margin:4px 0 8px' }, '한 줄에 한 명씩. 이름 뒤에 파트·성별·나이(또는 30대)·운전·멀미·역할·연락처를 띄어 쓰면 알아서 나눠요. 순서는 상관없고, 카톡 명단을 그대로 붙여넣어도 됩니다.'));
       var preview = h('div', { class: 'help' });
-      c.body.appendChild(h('textarea', { style: 'width:100%;min-height:160px;border:1px solid var(--line);border-radius:12px;padding:10px;font-size:14px', placeholder: '김태연 약사 010-1234-5678\n홍길동 운전\n이영희 간호사', oninput: function (e) { text = e.target.value; parsed = parsePeopleText(text); preview.textContent = parsed.length ? parsed.length + '명 인식: ' + parsed.slice(0, 6).map(function (p) { return p.name + (p.role ? '(' + p.role + ')' : ''); }).join(', ') + (parsed.length > 6 ? ' …' : '') : ''; } }));
+      c.body.appendChild(h('textarea', { style: 'width:100%;min-height:160px;border:1px solid var(--line);border-radius:12px;padding:10px;font-size:14px', placeholder: '김태연 의료 여 34 약사 멀미 010-1234-5678\n홍길동 남 50대 운전\n이영희 다음세대 여 20대', oninput: function (e) { text = e.target.value; parsed = parsePeopleText(text); preview.textContent = parsed.length ? parsed.length + '명 인식: ' + parsed.slice(0, 6).map(function (p) { return p.name + '(' + [p.part, p.gender, ageGroupOf(p), p.driver ? '운전' : '', p.carsick ? '멀미' : ''].filter(Boolean).join('·') + ')'; }).join(', ') + (parsed.length > 6 ? ' …' : '') : ''; } }));
       c.body.appendChild(preview);
     },
     footer: function (c) {
@@ -2568,8 +2771,16 @@ function openPastePeople() {
         var added = 0, updated = 0;
         parsed.forEach(function (p) {
           var cur = existing[p.name];
-          if (cur) { var ch = false; if (p.role && !cur.role) { cur.role = p.role; ch = true; } if (p.phone && !cur.phone) { cur.phone = p.phone; ch = true; } if (ch) { putRecord('people', cur); updated++; } return; }
-          putRecord('people', { id: uid(), name: p.name, role: p.role, phone: p.phone, memo: p.memo, createdAt: nowIso() }); added++;
+          if (cur) {
+            var ch = false;
+            ['part', 'role', 'phone', 'gender', 'ageGroup', 'memo'].forEach(function (k) { if (p[k] && !cur[k]) { cur[k] = p[k]; ch = true; } });
+            if (p.age && !cur.age) { cur.age = p.age; cur.ageGroup = ageGroupOf({ age: p.age }); ch = true; }
+            if (p.driver && !cur.driver) { cur.driver = true; ch = true; }
+            if (p.carsick && !cur.carsick) { cur.carsick = true; ch = true; }
+            if (ch) { putRecord('people', cur); updated++; } return;
+          }
+          if (p.age) p.ageGroup = ageGroupOf({ age: p.age });
+          putRecord('people', Object.assign({ id: uid(), createdAt: nowIso() }, p)); added++;
         });
         c.close(); refreshDomestic(); toast(added + '명 추가' + (updated ? ' · ' + updated + '명 정보 보완' : '') + (parsed.length - added - updated > 0 ? ' · 이미 있는 ' + (parsed.length - added - updated) + '명 건너뜀' : ''));
       } }, '추가'));
@@ -2585,51 +2796,57 @@ function renderVehicles(body) {
   var cap = vehicles.reduce(function (n, v) { return n + (Number(v.capacity) || 0); }, 0), load = vehicles.reduce(function (n, v) { return n + vehicleLoad(v); }, 0);
   body.appendChild(h('div', { class: 'row-actions' },
     h('button', { class: 'btn primary', onclick: function () { openVehicleSheet(null); } }, '＋ 차량 추가'),
+    vehicles.length && livePeople().length ? h('button', { class: 'btn amber', onclick: function () { confirmAutoAssign(); } }, '✨ 자동 배치') : null,
     vehicles.length ? h('button', { class: 'btn', onclick: function () { copyText(seatingText(), '배치표를 복사했어요'); } }, '배치표 복사') : null,
     vehicles.length ? h('span', { class: 'muted', style: 'font-size:13px;margin-left:auto' }, '탑승 ' + load + '/' + cap + ' · 미배정 ' + pool.length) : null));
-  if (!livePeople().length) {
-    body.appendChild(h('div', { class: 'notice' }, '먼저 "명단" 탭에서 참가자를 넣어 주세요. 그다음 이름을 차량으로 끌어다 놓으면 돼요.'));
-  }
-  if (!vehicles.length) {
-    body.appendChild(h('div', { class: 'empty' }, h('h2', null, '차량을 추가해 주세요'), h('p', null, '차량 이름(예: 1호차 카니발)과 정원을 넣으면 카드가 생기고, 아래 미배정 명단에서 이름을 옆으로 밀어(스윙) 차량에 올려놓으면 배치됩니다.')));
-  }
-  if (UI.carry) body.appendChild(h('div', { class: 'notice carry' }, '👆 ', h('b', null, nameOf(UI.carry) || '?'), ' 님을 태울 차량을 누르세요 · ', h('button', { class: 'btn ghost sm', onclick: function () { UI.carry = null; refreshDomestic(); } }, '취소')));
+  if (!livePeople().length) body.appendChild(h('div', { class: 'notice' }, '먼저 "명단" 탭에서 참가자를 넣어 주세요. 그다음 ✨ 자동 배치를 누르거나 이름을 좌석으로 끌어다 놓으면 돼요.'));
+  if (!vehicles.length) body.appendChild(h('div', { class: 'empty' }, h('h2', null, '차량을 추가해 주세요'), h('p', null, '차량 이름, 승차 인원, 짐 개수를 넣으면 좌석표가 생깁니다. ✨ 자동 배치는 운전자 → 같은 파트 → 같은 성별 → 같은 연령대 순으로 묶고, 멀미하는 사람을 앞자리에 앉혀요. 그 뒤 이름을 옆으로 밀거나 눌러서 자리를 바꿀 수 있어요.')));
+  if (UI.carry) body.appendChild(h('div', { class: 'notice carry' }, '👆 ', h('b', null, nameOf(UI.carry) || '?'), ' 님 — 앉힐 좌석이나 차량을 누르세요 · ', h('button', { class: 'btn ghost sm', onclick: function () { UI.carry = null; refreshDomestic(); } }, '취소')));
   var list = h('div', { class: 'list' });
   vehicles.forEach(function (v) { list.appendChild(vehicleCard(v)); });
   body.appendChild(list);
-  // unassigned pool
-  var poolEl = h('div', { class: 'pool drop', dataset: { drop: 'pool' }, onclick: function () { if (UI.carry) { assignPerson(UI.carry, null); } } },
+  var poolEl = h('div', { class: 'pool drop', dataset: { drop: 'pool' }, onclick: function () { if (UI.carry) assignPerson(UI.carry, null); } },
     h('div', { class: 'group-h' }, h('span', { class: 'gh-name' }, '미배정'), h('span', { class: 'cnt' }, pool.length + '명')),
     pool.length ? h('div', { class: 'chips wrap' }, pool.map(function (p) { return personChip(p, null); })) : h('div', { class: 'muted', style: 'font-size:13px;padding:4px 2px' }, vehicles.length ? '모두 배치됐어요 🎉' : ''));
   body.appendChild(poolEl);
-  if (vehicles.length && pool.length) body.appendChild(h('div', { class: 'muted', style: 'font-size:12px;padding:8px 4px' }, '이름을 옆으로 밀어서 차량 카드에 놓거나, 이름을 누른 뒤 차량을 누르세요. 차량 안의 이름을 다시 누르면 내릴 수 있어요.'));
+  if (vehicles.length) body.appendChild(h('div', { class: 'muted', style: 'font-size:12px;padding:8px 4px' }, '이름을 옆으로 밀어 원하는 좌석에 놓으면 그 자리에 앉고(앉아 있던 사람과 자리를 바꿈), 이름을 누른 뒤 좌석·차량·미배정을 눌러도 돼요.'));
 }
 function vehicleCard(v) {
   var load = vehicleLoad(v), cap = Number(v.capacity) || 0, over = cap && load > cap;
-  var driver = v.driver ? personById(v.driver) : null;
-  var seats = (v.seats || []).map(personById).filter(Boolean);
-  var card = h('div', { class: 'card veh-card drop' + (over ? ' over' : '') + (UI.carry ? ' target' : ''), dataset: { drop: v.id }, onclick: function () { if (UI.carry) assignPerson(UI.carry, v.id); } },
-    h('div', { class: 'veh-head' },
-      h('div', null, h('div', { class: 'drug-name' }, '🚐 ' + v.name), h('div', { class: 'drug-sub' }, driver ? h('span', null, '운전 ' + driver.name) : h('span', { class: 'muted' }, '운전자 미정'), v.memo ? h('span', null, v.memo) : null)),
-      h('div', { class: 'veh-cap' + (over ? ' over' : ''), onclick: function (e) { e.stopPropagation(); openVehicleSheet(v); } }, h('b', null, load), cap ? ' / ' + cap : '', h('small', null, over ? ' 초과' : (cap ? ' 명' : ''))),
-      h('button', { class: 'iconbtn sm', 'aria-label': '차량 수정', onclick: function (e) { e.stopPropagation(); openVehicleSheet(v); } }, '✎')),
-    h('div', { class: 'chips wrap seats' },
-      driver ? personChip(driver, v, true) : null,
-      seats.map(function (p) { return personChip(p, v, false); }),
-      cap && load < cap ? h('span', { class: 'chip empty-seat' }, '빈자리 ' + (cap - load)) : null));
+  var map = seatMapOf(v), rows = vehicleRows(v);
+  var head = h('div', { class: 'veh-head' },
+    h('div', null, h('div', { class: 'drug-name' }, '🚐 ' + v.name),
+      h('div', { class: 'drug-sub' }, map[0] ? h('span', null, '운전 ' + nameOf(map[0])) : h('span', { class: 'muted' }, '운전자 미정'), v.luggage ? h('span', null, '짐 ' + v.luggage + '개') : null, v.memo ? h('span', null, v.memo) : null)),
+    h('div', { class: 'veh-cap' + (over ? ' over' : ''), onclick: function (e) { e.stopPropagation(); openVehicleSheet(v); } }, h('b', null, load), cap ? ' / ' + cap : '', h('small', null, over ? ' 초과' : (cap ? ' 명' : ''))),
+    h('button', { class: 'iconbtn sm', 'aria-label': '차량 수정', onclick: function (e) { e.stopPropagation(); openVehicleSheet(v); } }, '✎'));
+  var card = h('div', { class: 'card veh-card drop' + (over ? ' over' : '') + (UI.carry ? ' target' : ''), dataset: { drop: v.id }, onclick: function () { if (UI.carry) assignPerson(UI.carry, v.id); } }, head);
+  var grid = h('div', { class: 'seat-grid' }), idx = 0;
+  rows.forEach(function (n, r) {
+    var row = h('div', { class: 'seat-row' + (r === 0 ? ' front' : '') }, h('span', { class: 'row-label' }, r === 0 ? '앞' : (r + 1) + '열'));
+    for (var k = 0; k < n; k++) { row.appendChild(seatEl(v, idx, map[idx], idx === 0)); idx++; }
+    grid.appendChild(row);
+  });
+  if (map.length > cap) {
+    var extra = h('div', { class: 'seat-row over' }, h('span', { class: 'row-label' }, '초과'));
+    for (var e = cap; e < map.length; e++) if (map[e]) extra.appendChild(seatEl(v, e, map[e], false));
+    grid.appendChild(extra);
+  }
+  card.appendChild(grid);
   return card;
+}
+function seatEl(v, index, personId, isDriverSeat) {
+  var p = personId ? personById(personId) : null;
+  if (p) { var chip = personChip(p, v, isDriverSeat); chip.classList.add('seat'); chip.dataset.drop = v.id; chip.dataset.seat = index; chip.classList.add('drop'); return chip; }
+  return h('button', { type: 'button', class: 'seat vacant drop' + (isDriverSeat ? ' wheel' : ''), dataset: { drop: v.id, seat: index }, 'aria-label': '빈 좌석', onclick: function (e) { e.stopPropagation(); if (UI.carry) placePerson(UI.carry, v.id, index); else if (isDriverSeat) openVehicleSheet(v); } }, isDriverSeat ? '🚗 운전석' : '빈자리');
 }
 /** draggable (swipe sideways) + tappable name chip */
 function personChip(p, vehicle, isDriver) {
-  var chip = h('button', { type: 'button', class: 'chip person' + (isDriver ? ' driver' : '') + (UI.carry === p.id ? ' carrying' : ''), dataset: { pid: p.id }, title: p.role || '' },
-    isDriver ? '🚗 ' : '', p.name, p.role ? h('small', null, p.role) : null);
+  var chip = h('button', { type: 'button', class: 'chip person' + (isDriver ? ' driver' : '') + (UI.carry === p.id ? ' carrying' : ''), dataset: { pid: p.id }, title: [p.part, p.role, p.gender, ageGroupOf(p)].filter(Boolean).join(' · ') },
+    isDriver ? '🚗 ' : '', p.name, p.carsick ? '🤢' : '', p.part ? h('small', null, p.part) : (p.role ? h('small', null, p.role) : null));
   chip.addEventListener('click', function (e) {
     e.stopPropagation();
     if (UI.carry === p.id) { UI.carry = null; refreshDomestic(); return; }
-    if (vehicle && !UI.carry) { // tapping a seated person: offer to drop them off or move
-      UI.carry = p.id; refreshDomestic(); return;
-    }
-    if (UI.carry && vehicle) { assignPerson(UI.carry, vehicle.id); return; }
+    if (UI.carry && vehicle) { placePerson(UI.carry, vehicle.id, seatIndexOf(vehicle, p.id)); return; } // swap with this seat
     UI.carry = p.id; refreshDomestic();
   });
   attachSwipeDrag(chip, p);
@@ -2655,7 +2872,7 @@ function attachSwipeDrag(el, p) {
     }
     e.preventDefault();
     ghost.style.transform = 'translate(' + (e.clientX - 40) + 'px,' + (e.clientY - 56) + 'px)';
-    var t = dropTargetAt(e.clientX, e.clientY);
+    var t = dropTargetAt(e.clientX, e.clientY, el);
     if (t !== lastTarget) { if (lastTarget) lastTarget.classList.remove('drop-hover'); if (t) t.classList.add('drop-hover'); lastTarget = t; }
   });
   var finish = function (e) {
@@ -2663,11 +2880,11 @@ function attachSwipeDrag(el, p) {
     pointerId = null;
     if (!dragging) return;
     dragging = false;
-    var t = dropTargetAt(e.clientX, e.clientY);
+    var t = dropTargetAt(e.clientX, e.clientY, el);
     if (ghost) { ghost.remove(); ghost = null; }
     document.body.classList.remove('dragging'); el.classList.remove('drag-src');
     if (lastTarget) { lastTarget.classList.remove('drop-hover'); lastTarget = null; }
-    if (t && e.type !== 'pointercancel') { var dest = t.dataset.drop; assignPerson(p.id, dest === 'pool' ? null : dest); }
+    if (t && e.type !== 'pointercancel') { var dest = t.dataset.drop; placePerson(p.id, dest === 'pool' ? null : dest, t.dataset.seat != null ? Number(t.dataset.seat) : null); }
     // the click that follows a drag must not toggle "carry"
     var swallow = function (ev) { ev.stopPropagation(); ev.preventDefault(); el.removeEventListener('click', swallow, true); };
     el.addEventListener('click', swallow, true); setTimeout(function () { el.removeEventListener('click', swallow, true); }, 300);
@@ -2675,33 +2892,38 @@ function attachSwipeDrag(el, p) {
   el.addEventListener('pointerup', finish);
   el.addEventListener('pointercancel', finish);
 }
-function dropTargetAt(x, y) {
+function dropTargetAt(x, y, self) {
   var els = document.elementsFromPoint ? document.elementsFromPoint(x, y) : [document.elementFromPoint(x, y)];
-  for (var i = 0; i < els.length; i++) { var d = els[i] && els[i].closest ? els[i].closest('.drop') : null; if (d) return d; }
+  for (var i = 0; i < els.length; i++) { var d = els[i] && els[i].closest ? els[i].closest('.drop') : null; if (d && d !== self) return d; }
   return null;
 }
-/** move a person into a vehicle (or out of every vehicle when vehicleId is null) */
-function assignPerson(personId, vehicleId) {
-  var p = personById(personId); if (!p) { UI.carry = null; refreshDomestic(); return; }
-  var changed = [];
-  liveVehicles().forEach(function (v) {
-    var had = v.driver === personId || (v.seats || []).indexOf(personId) >= 0;
-    if (had && v.id !== vehicleId) { if (v.driver === personId) v.driver = ''; v.seats = (v.seats || []).filter(function (x) { return x !== personId; }); changed.push(v); }
+function confirmAutoAssign() {
+  var people = livePeople(), vehicles = liveVehicles();
+  var cap = vehicles.reduce(function (n, v) { return n + (Number(v.capacity) || 0); }, 0);
+  var drivers = people.filter(function (p) { return p.driver; }).length;
+  var msg = people.length + '명을 차량 ' + vehicles.length + '대(총 ' + cap + '석)에 배치합니다.\n\n기준: 운전자 먼저 → 같은 파트 → 같은 성별 → 같은 연령대 순으로 묶고, 🤢 멀미하는 사람은 앞자리.\n이미 정해 둔 운전자는 그대로 두고, 나머지 자리는 새로 짭니다.'
+    + (drivers < vehicles.length ? '\n\n⚠ 운전 가능으로 표시된 사람이 ' + drivers + '명뿐이라 일부 차는 운전석이 비어요.' : '')
+    + (cap < people.length ? '\n⚠ 좌석(' + cap + ')보다 사람(' + people.length + ')이 많아 일부는 미배정으로 남아요.' : '');
+  confirmSheet('✨ 자동 배치', msg, '배치하기', false).then(function (ok) {
+    if (!ok) return;
+    var before = liveVehicles().map(function (v) { return JSON.parse(JSON.stringify(v)); });
+    var r = autoAssign({});
+    refreshDomestic();
+    toast(r.placed + '명 배치' + (r.leftover.length ? ' · 미배정 ' + r.leftover.length + '명' : '') + (r.noDriver ? ' · 운전석 비어 있음 ' + r.noDriver + '대' : ''), { label: '되돌리기', fn: function () { before.forEach(function (v) { putRecord('vehicles', v); }); refreshDomestic(); toast('이전 배치로 되돌렸어요'); } });
   });
-  var target = vehicleId ? liveVehicles().filter(function (v) { return v.id === vehicleId; })[0] : null;
-  if (target && target.driver !== personId && (target.seats || []).indexOf(personId) < 0) { target.seats = (target.seats || []).concat([personId]); if (changed.indexOf(target) < 0) changed.push(target); }
-  changed.forEach(saveVehicle);
-  UI.carry = null; refreshDomestic();
-  if (target) { var load = vehicleLoad(target), cap = Number(target.capacity) || 0; toast(p.name + ' → ' + target.name + (cap && load > cap ? ' · 정원 초과!' : '')); }
-  else if (changed.length) toast(p.name + ' 내림');
 }
 function seatingText() {
   var lines = ['[차량 배치] ' + new Date().toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })];
   liveVehicles().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ko', { numeric: true }); }).forEach(function (v) {
-    var cap = Number(v.capacity) || 0, names = (v.seats || []).map(nameOf).filter(Boolean);
+    var cap = Number(v.capacity) || 0, map = seatMapOf(v), rows = vehicleRows(v), idx = 0;
     lines.push('');
-    lines.push('🚐 ' + v.name + ' (' + vehicleLoad(v) + (cap ? '/' + cap : '') + '명)' + (v.driver && nameOf(v.driver) ? ' · 운전 ' + nameOf(v.driver) : ''));
-    if (names.length) lines.push('  ' + names.join(', '));
+    lines.push('🚐 ' + v.name + ' (' + vehicleLoad(v) + (cap ? '/' + cap : '') + '명' + (v.luggage ? ', 짐 ' + v.luggage + '개' : '') + ')');
+    rows.forEach(function (n, r) {
+      var names = [];
+      for (var k = 0; k < n; k++, idx++) { var p = map[idx] ? personById(map[idx]) : null; names.push(p ? ((idx === 0 ? '🚗' : '') + p.name + (p.carsick ? '🤢' : '')) : '빈자리'); }
+      lines.push('  ' + (r === 0 ? '앞' : (r + 1) + '열') + ': ' + names.join(' · '));
+    });
+    if (map.length > cap) lines.push('  초과: ' + map.slice(cap).map(nameOf).filter(Boolean).join(' · '));
     if (v.memo) lines.push('  ※ ' + v.memo);
   });
   var pool = unassignedPeople();
@@ -2710,20 +2932,26 @@ function seatingText() {
 }
 function openVehicleSheet(v) {
   var edit = !!v;
-  var m = edit ? JSON.parse(JSON.stringify(v)) : { id: uid(), name: (liveVehicles().length + 1) + '호차', capacity: 9, driver: '', seats: [], memo: '', createdAt: nowIso() };
+  var m = edit ? JSON.parse(JSON.stringify(v)) : { id: uid(), name: (liveVehicles().length + 1) + '호차', capacity: 9, luggage: null, layout: '', seatMap: [], driver: '', seats: [], memo: '', createdAt: nowIso() };
+  var layoutTouched = !!(edit && m.layout && m.layout !== defaultLayout(m.capacity));
   openSheet({
     title: edit ? '차량 수정' : '차량 추가',
     render: function (c) {
+      var layoutInput = h('input', { id: 'v-layout', value: m.layout || defaultLayout(m.capacity), placeholder: '예: 2-2-3-2', autocomplete: 'off', oninput: function (e) { m.layout = e.target.value; layoutTouched = true; } });
+      c.body.appendChild(h('div', { class: 'field' }, h('label', null, '차량 이름'), h('input', { id: 'v-name', value: m.name, placeholder: '예: 1호차 카니발', oninput: function (e) { m.name = e.target.value; } })));
       c.body.appendChild(h('div', { class: 'grid-2' },
-        h('div', { class: 'field' }, h('label', null, '차량 이름'), h('input', { id: 'v-name', value: m.name, placeholder: '예: 1호차 카니발', oninput: function (e) { m.name = e.target.value; } })),
-        h('div', { class: 'field' }, h('label', null, '정원 (운전자 포함)'), h('input', { value: m.capacity == null ? '' : m.capacity, inputmode: 'numeric', placeholder: '9', oninput: function (e) { m.capacity = e.target.value === '' ? null : Number(e.target.value); } }))));
-      var drivers = sortedPeople(livePeople());
+        h('div', { class: 'field' }, h('label', null, '승차 인원 ', h('span', { class: 'hint' }, '운전자 포함')), h('input', { value: m.capacity == null ? '' : m.capacity, inputmode: 'numeric', placeholder: '9', oninput: function (e) { m.capacity = e.target.value === '' ? null : Number(e.target.value); if (!layoutTouched) { m.layout = ''; layoutInput.value = defaultLayout(m.capacity); } } })),
+        h('div', { class: 'field' }, h('label', null, '짐 개수'), h('input', { value: m.luggage == null ? '' : m.luggage, inputmode: 'numeric', placeholder: '예: 5', oninput: function (e) { m.luggage = e.target.value === '' ? null : Number(e.target.value); } }))));
+      c.body.appendChild(h('div', { class: 'field' }, h('label', null, '좌석 배열 ', h('span', { class: 'hint' }, '열마다 자리 수, 앞줄부터 (운전석 포함)')), layoutInput,
+        h('div', { class: 'help' }, '카니발 9인승 2-2-3-2 · 11인승 2-3-3-3 · 스타렉스 12인승 3-3-3-3 · 승용차 2-3. 합이 승차 인원과 다르면 기본 배열을 써요.')));
+      var map = seatMapOf(m);
+      var drivers = sortedPeople(livePeople()).sort(function (a, b) { return (b.driver ? 1 : 0) - (a.driver ? 1 : 0); });
       c.body.appendChild(h('div', { class: 'field' }, h('label', null, '운전자'),
-        h('select', { onchange: function (e) { m.driver = e.target.value; } },
-          h('option', { value: '', selected: !m.driver }, '미정'),
-          drivers.map(function (p) { var other = vehicleOf(p.id); return h('option', { value: p.id, selected: m.driver === p.id }, p.name + (p.role ? ' (' + p.role + ')' : '') + (other && other.id !== m.id ? ' — ' + other.name + '에 탑승 중' : '')); })),
-        h('div', { class: 'help' }, '운전 역할인 사람이 위에 먼저 나와요. 다른 차에 타고 있던 사람을 고르면 그 차에서 내려요.')));
-      c.body.appendChild(h('div', { class: 'field' }, h('label', null, '메모'), h('input', { value: m.memo, placeholder: '예: 짐 많음, 6시 출발', oninput: function (e) { m.memo = e.target.value; } })));
+        h('select', { onchange: function (e) { m._driverPick = e.target.value; } },
+          h('option', { value: '', selected: !map[0] }, '미정'),
+          drivers.map(function (p) { var other = vehicleOf(p.id); return h('option', { value: p.id, selected: map[0] === p.id }, (p.driver ? '🚗 ' : '') + p.name + (p.part ? ' (' + p.part + ')' : '') + (other && other.id !== m.id ? ' — ' + other.name + '에 탑승 중' : '')); })),
+        h('div', { class: 'help' }, '🚗 운전 가능으로 표시된 사람이 위에 먼저 나와요. 다른 차에 타고 있던 사람을 고르면 그 차에서 내려요.')));
+      c.body.appendChild(h('div', { class: 'field' }, h('label', null, '메모'), h('input', { value: m.memo, placeholder: '예: 6시 출발, 짐 많음', oninput: function (e) { m.memo = e.target.value; } })));
       if (edit) c.body.appendChild(h('button', { class: 'btn danger', style: 'margin-top:4px', onclick: function () {
         confirmSheet('차량 삭제', m.name + ' 을(를) 지웁니다. 타고 있던 ' + vehicleLoad(v) + '명은 미배정으로 돌아가요.', '삭제', true).then(function (ok) { if (!ok) return; removeRecord('vehicles', m.id); c.close(); refreshDomestic(); toast('지웠어요'); });
       } }, '차량 삭제'));
@@ -2733,10 +2961,14 @@ function openVehicleSheet(v) {
       c.foot.appendChild(h('button', { class: 'btn', onclick: function () { c.close(); } }, '취소'));
       c.foot.appendChild(h('button', { class: 'btn primary', onclick: function () {
         m.name = (m.name || '').trim(); if (!m.name) { toast('차량 이름을 입력하세요'); return; }
-        if (m.driver) { // a driver sits in one vehicle only
-          liveVehicles().forEach(function (o) { if (o.id === m.id) return; var had = o.driver === m.driver || (o.seats || []).indexOf(m.driver) >= 0; if (had) { if (o.driver === m.driver) o.driver = ''; o.seats = (o.seats || []).filter(function (x) { return x !== m.driver; }); saveVehicle(o); } });
-          m.seats = (m.seats || []).filter(function (x) { return x !== m.driver; });
+        if (!(Number(m.capacity) > 0)) { toast('승차 인원을 입력하세요'); return; }
+        m.layout = (m.layout || '').trim(); if (m.layout === defaultLayout(m.capacity)) m.layout = '';
+        var map = seatMapOf(m), pick = m._driverPick; delete m._driverPick;
+        if (pick !== undefined && pick !== (map[0] || '')) {
+          if (pick) { removeFromVehicles(pick, m.id).forEach(saveVehicle); var i = map.indexOf(pick); if (i >= 0) map[i] = ''; }
+          map[0] = pick || '';
         }
+        m.seatMap = map;
         saveVehicle(m); c.close(); refreshDomestic(); toast(edit ? '수정했어요' : m.name + ' 추가됨');
       } }, edit ? '저장' : '추가'));
     }
