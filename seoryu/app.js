@@ -1,7 +1,9 @@
 /* 선교 서류 — 내용만 넣으면 양식(한글·워드)으로 만들어 주고, 서류 처리 체크리스트를 팀과 함께 쓰는 웹앱 */
 (function () {
   'use strict';
-  var S = SEORYU, FORMS = S.FORMS, VERSION = '1.0.0', KEY = 'seoryu.db', SEED_AT = '2026-01-01T00:00:00.000Z';
+  var S = SEORYU, FORMS = S.FORMS, VERSION = '1.1.0', KEY = 'seoryu.db', SEED_AT = '2026-01-01T00:00:00.000Z';
+  var NATIVE = window.SeoryuNative || null;   // 안드로이드 앱(APK) 안에서 열렸을 때만 있다
+  var WEB_URL = 'https://plan-t-kty.github.io/medkit-web/seoryu/';   // 앱에서 만드는 초대 링크는 웹 버전 주소로 (앱에서는 로그인 화면에 붙여 넣는다)
   var MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', bmp: 'image/bmp', gif: 'image/gif' };
   var $ = function (q, el) { return (el || document).querySelector(q); };
   function h(tag, props) {
@@ -133,7 +135,9 @@
     el.className = cls; el.lastChild.textContent = txt;
   }
   function login(url, id, pw, auth) {
-    id = String(id || '').trim().toLowerCase(); url = String(url || '').trim();
+    url = String(url || '').trim();
+    if (/[?&]team=/.test(url)) { var q = new URLSearchParams(url.slice(url.indexOf('?') + 1)); url = q.get('team') || ''; if (!String(id || '').trim()) id = q.get('id') || ''; }   // 초대 링크를 통째로 붙인 경우
+    id = String(id || '').trim().toLowerCase();
     if (!/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1)/.test(url)) return Promise.reject(new Error('서버 주소를 확인해 주세요'));
     if (!id) return Promise.reject(new Error('팀 아이디를 넣어 주세요'));
     return (auth ? Promise.resolve(auth) : sha256(id + ':' + pw)).then(function (a) {
@@ -166,10 +170,24 @@
     return Promise.all(jobs.concat([tpl(f.tpl)])).then(function (r) { return HwpFill.fill(r[r.length - 1], d, imgs); });
   }
   function fileName(rec, ext) { return ((rec.title || '서류').replace(/[\\/:*?"<>|]+/g, ' ').trim() || '서류') + '.' + ext; }
-  function download(bytes, name, mime) { var a = h('a', { href: URL.createObjectURL(new Blob([bytes], { type: mime })), download: name }); document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 5000); }
+  function download(bytes, name, mime) {
+    if (NATIVE) return nativeSave(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), name, mime);
+    var a = h('a', { href: URL.createObjectURL(new Blob([bytes], { type: mime })), download: name }); document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
+    return false;
+  }
+  function nativeSave(bytes, name, mime) {
+    var res = String(NATIVE.save(name, mime, b64(bytes)) || '');
+    if (res.indexOf('ok:') !== 0) { toast('파일을 저장하지 못했습니다'); return true; }
+    var where = res.slice(3);
+    openSheet([h('h3', { text: '파일을 만들었습니다' }), h('div', { style: 'font-weight:600;word-break:break-all', text: name }),
+      h('div', { class: 'sub', style: 'margin:4px 0 14px', text: where ? '‘' + where.replace(/\/[^/]*$/, '') + '’ 폴더에도 저장했습니다.' : '열기나 보내기로 꺼내 쓰세요.' }),
+      h('div', { class: 'row' }, h('button', { class: 'btn pri grow', type: 'button', text: '열기', onclick: function () { NATIVE.open(name, mime); } }),
+        h('button', { class: 'btn soft grow', type: 'button', text: '보내기', onclick: function () { NATIVE.share(name, mime); } }), h('button', { class: 'btn', type: 'button', text: '닫기', onclick: closeSheet }))]);
+    return true;
+  }
   function run(btn, job) { var old = btn.textContent; btn.disabled = true; btn.textContent = '만드는 중…'; return job().catch(function (e) { toast((e && e.message) || '만들지 못했습니다'); if (window.console) console.error(e); }).then(function () { btn.disabled = false; btn.textContent = old; }); }
-  function saveHwp(rec) { return build(rec).then(function (b) { download(b, fileName(rec, 'hwp'), 'application/x-hwp'); toast('한글 파일을 받았습니다'); }); }
-  function saveDocx(rec) { return build(rec).then(function (b) { return HwpConv.toDocx(HwpFill.open(b), JSZip); }).then(function (b) { download(b, fileName(rec, 'docx'), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'); toast('워드 파일을 받았습니다'); }); }
+  function saveHwp(rec) { return build(rec).then(function (b) { if (!download(b, fileName(rec, 'hwp'), 'application/x-hwp')) toast('한글 파일을 받았습니다'); }); }
+  function saveDocx(rec) { return build(rec).then(function (b) { return HwpConv.toDocx(HwpFill.open(b), JSZip); }).then(function (b) { if (!download(b, fileName(rec, 'docx'), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')) toast('워드 파일을 받았습니다'); }); }
   function preview(rec) {
     return build(rec).then(function (b) {
       var urls = [], out = HwpConv.toHtml(HwpFill.open(b), { imageUrl: function (data, r) { if (!data) return null; var u = URL.createObjectURL(new Blob([data], { type: MIME[r.ext] || 'image/png' })); urls.push(u); return u; } });
@@ -311,7 +329,7 @@
       if (DB.sync.old) card.appendChild(h('div', { class: 'note', text: '서버(약품 앱의 Apps Script)가 예전 버전이라 아직 공유되지 않습니다. 새 코드로 ‘새 버전 배포’를 하면 자동으로 공유가 시작됩니다. 그때까지는 이 기기에 저장됩니다.' }));
       card.appendChild(h('div', { class: 'row', style: 'flex-wrap:wrap' },
         h('button', { class: 'btn sm', type: 'button', text: '지금 동기화', onclick: function () { syncNow().then(function () { toast(DB.sync.old ? '서버 업데이트가 필요합니다' : (syncErr || '동기화했습니다')); render(); }); } }),
-        h('button', { class: 'btn sm', type: 'button', text: '초대 링크 복사', onclick: function () { var u = location.origin + location.pathname + '?team=' + encodeURIComponent(DB.sync.url) + '&id=' + encodeURIComponent(DB.sync.teamId); (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(function () { toast('복사했습니다. 비밀번호는 따로 알려 주세요'); }, function () { prompt('이 주소를 복사해 보내세요', u); }); } }),
+        h('button', { class: 'btn sm', type: 'button', text: '초대 링크 복사', onclick: function () { var u = (NATIVE ? WEB_URL : location.origin + location.pathname) + '?team=' + encodeURIComponent(DB.sync.url) + '&id=' + encodeURIComponent(DB.sync.teamId); (NATIVE ? (NATIVE.copy(u), Promise.resolve()) : navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(function () { toast('복사했습니다. 비밀번호는 따로 알려 주세요'); }, function () { prompt('이 주소를 복사해 보내세요', u); }); } }),
         h('button', { class: 'btn sm danger', type: 'button', text: '로그아웃', onclick: function () { if (!confirm('로그아웃할까요? 이 기기의 서류는 그대로 남습니다.')) return; DB.sync = null; saveDB(); paintState(); render(); } })));
     } else {
       card.appendChild(h('h2', { text: '팀 로그인' }));
@@ -319,7 +337,7 @@
       var v = { url: (invite && invite.url) || (mk && mk.url) || '', id: (invite && invite.id) || (mk && mk.teamId) || '', pw: '' }, btn;
       function go(auth) { btn.disabled = true; login(v.url, v.id, v.pw, auth).then(function () { toast('로그인했습니다'); render(); }, function (e) { btn.disabled = false; toast(e.message || '로그인하지 못했습니다'); }); }
       if (mk) card.appendChild(h('button', { class: 'btn soft', type: 'button', style: 'width:100%;margin-bottom:12px', text: '약품 앱의 팀 ‘' + (mk.name || mk.teamId) + '’ 그대로 쓰기', onclick: function () { v.url = mk.url; v.id = mk.teamId; go(mk.auth); } }));
-      card.appendChild(field({ label: '서버 주소 (약품 앱과 같은 주소)', ph: 'https://script.google.com/macros/s/…/exec' }, v.url, function (x) { v.url = x; }));
+      card.appendChild(field({ label: '서버 주소 (초대 링크를 붙여도 됩니다)', ph: 'https://script.google.com/macros/s/…/exec' }, v.url, function (x) { v.url = x; }));
       card.appendChild(h('div', { class: 'grid' }, field({ label: '팀 아이디' }, v.id, function (x) { v.id = x; }), (function () { var el = field({ label: '비밀번호' }, '', function (x) { v.pw = x; }); el.lastChild.type = 'password'; return el; })()));
       btn = h('button', { class: 'btn pri', type: 'button', style: 'width:100%', text: '로그인', onclick: function () { go(null); } });
       card.appendChild(btn);
@@ -335,7 +353,7 @@
     main.appendChild(h('div', { class: 'card' }, h('h2', { text: '백업', style: 'margin-bottom:10px' }), h('div', { class: 'row' },
       h('button', { class: 'btn sm', type: 'button', text: '파일로 내보내기', onclick: function () { var d = new Date(); download(new TextEncoder().encode(JSON.stringify({ v: 1, recs: DB.recs })), '선교서류-백업-' + d.getFullYear() + ('0' + (d.getMonth() + 1)).slice(-2) + ('0' + d.getDate()).slice(-2) + '.json', 'application/json'); } }),
       h('button', { class: 'btn sm', type: 'button', text: '가져오기', onclick: function () { imp.click(); } }), imp), h('div', { class: 'sub', style: 'margin-top:8px', text: '그림(악보·국기)은 백업 파일에 들어가지 않습니다.' })));
-    main.appendChild(h('p', { class: 'sub', style: 'text-align:center', text: '선교 서류 ' + VERSION }));
+    main.appendChild(h('p', { class: 'sub', style: 'text-align:center', text: '선교 서류 ' + VERSION + (NATIVE ? ' · 앱' : '') }));
   }
   function render() {
     var main = $('#view'), bar = $('#bar'), top = $('#top');
@@ -358,6 +376,16 @@
   setInterval(function () { if (document.visibilityState === 'visible') syncNow(); }, 60000);
   if (invite && !DB.sync) tab = 'set';
   render(); syncNow();
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () { });
-  window.SEORYU_APP = { DB: DB, build: build, syncNow: syncNow, version: VERSION };
+  if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () { });
+  function back() {   // 닫을 것이 있으면 닫고 true (앱의 뒤로 가기 단추)
+    if (!$('#mask').hidden) { closeSheet(); return true; }
+    if (tab === 'docs' && editing) { if (viewEdit.flush) viewEdit.flush(); editing = null; render(); return true; }
+    if (tab !== 'docs') { tab = 'docs'; render(); return true; }
+    return false;
+  }
+  if (NATIVE) {   // 자판이 올라와 있는 동안에는 아래 막대를 숨겨 글 쓸 자리를 넓힌다
+    document.addEventListener('focusin', function (e) { if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !/^(checkbox|file|date)$/.test(e.target.type)) document.body.classList.add('typing'); });
+    document.addEventListener('focusout', function () { setTimeout(function () { var a = document.activeElement; if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) document.body.classList.remove('typing'); }, 150); });
+  }
+  window.SEORYU_APP = { DB: DB, build: build, syncNow: syncNow, version: VERSION, back: back, flush: function () { if (viewEdit.flush) viewEdit.flush(); } };
 })();
