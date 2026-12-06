@@ -1,5 +1,5 @@
 /* 선교 서류 — 온라인이면 항상 새 파일을 받고, 오프라인이면 마지막으로 받은 파일로 연다. */
-const CACHE = 'seoryu-1';
+const CACHE = 'seoryu-2';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.indexOf('seoryu-') === 0 && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

@@ -78,7 +78,7 @@
             if (id === 0x74626c20) { flush(); var tb = table(R, cj, ce); tb.float = !(u32(R[cj].data, 4) & 1) && i32(R[cj].data, 8) > 0; p.runs.push({ t: 'tbl', table: tb }); }
             else if (id === 0x67736f20) { var pic = picture(R, cj, ce); if (pic) { flush(); p.runs.push(pic); } }
             else if (id === 0x73656364) { for (var q = cj + 1; q < ce; q++) if (R[q].tag === 73) { var pd = R[q].data, land = u32(pd, 36) & 1; page.w = land ? u32(pd, 4) : u32(pd, 0); page.h = land ? u32(pd, 0) : u32(pd, 4); page.ml = u32(pd, 8); page.mr = u32(pd, 12); page.mt = u32(pd, 16) + u32(pd, 24); page.mb = u32(pd, 20) + u32(pd, 28); } }
-            else if (id === 0x636f6c64) { var at = u16(R[cj].data, 4); page.cols = Math.max(1, (at >> 2) & 255); page.gap = u16(R[cj].data, 6); }
+            else if (id === 0x636f6c64) { var at = u16(R[cj].data, 4), cd = { cols: Math.max(1, (at >> 2) & 255), gap: u16(R[cj].data, 6), kind: at & 3 }; if (!page.set) { page.cols = cd.cols; page.gap = cd.gap; page.kind = cd.kind; page.set = true; } else if (L === 0) p.zone = cd; }
             continue;
           }
           if (c < 32) { pos += (c === 4 || c === 5 || c === 6 || c === 7 || c === 8 || c === 19 || c === 20) ? 8 : 1; continue; }
@@ -141,6 +141,16 @@
     var L = p.size * 1.15;
     return { rule: 'exact', line: L, after: after + (last ? 0 : pitch - L) };
   }
+  /* 단 수가 바뀌는 곳에서 문단 묶음을 나눈다 */
+  function zonesOf(blocks, pg, start) {
+    var cur = start || { cols: pg.cols, gap: pg.gap, kind: pg.kind }, zs = [{ cols: cur.cols, gap: cur.gap, kind: cur.kind, blocks: [] }];
+    blocks.forEach(function (b) {
+      if (b.zone) { var z = zs[zs.length - 1]; if (z.blocks.length) zs.push({ cols: b.zone.cols, gap: b.zone.gap, kind: b.zone.kind, blocks: [] }); else { z.cols = b.zone.cols; z.gap = b.zone.gap; z.kind = b.zone.kind; } }
+      zs[zs.length - 1].blocks.push(b);
+    });
+    return zs;
+  }
+  function zoneWidth(z, pg) { return (pg.w - pg.ml - pg.mr - (z.cols - 1) * (z.gap || 1134)) / z.cols; }
   function getBin(doc, pic) {
     var e = CFB.find(doc.cfb, '/BinData/' + pic.bin); if (!e) return null;
     var raw = bytes(e.content);
@@ -222,8 +232,14 @@
       });
       return x + '</w:tbl>';
     }
-    var pg = m.page, body = blocksXml(m.blocks, false, maxW);
-    var sect = '<w:sectPr><w:pgSz w:w="' + tw(pg.w) + '" w:h="' + tw(pg.h) + '"' + (pg.w > pg.h ? ' w:orient="landscape"' : '') + '/><w:pgMar w:top="' + tw(pg.mt) + '" w:right="' + tw(pg.mr) + '" w:bottom="' + tw(pg.mb) + '" w:left="' + tw(pg.ml) + '" w:header="0" w:footer="0" w:gutter="0"/>' + (pg.cols > 1 ? '<w:cols w:num="' + pg.cols + '" w:space="' + tw(pg.gap || 1134) + '"/>' : '') + '</w:sectPr>';
+    var pg = m.page, zones = zonesOf(m.blocks, pg);
+    function sectPr(z, cont) {
+      return '<w:sectPr>' + (cont ? '<w:type w:val="continuous"/>' : '') + '<w:pgSz w:w="' + tw(pg.w) + '" w:h="' + tw(pg.h) + '"' + (pg.w > pg.h ? ' w:orient="landscape"' : '') + '/><w:pgMar w:top="' + tw(pg.mt) + '" w:right="' + tw(pg.mr) + '" w:bottom="' + tw(pg.mb) + '" w:left="' + tw(pg.ml) + '" w:header="0" w:footer="0" w:gutter="0"/>' + (z.cols > 1 ? '<w:cols w:num="' + z.cols + '" w:space="' + tw(z.gap || 1134) + '"/>' : '') + '</w:sectPr>';
+    }
+    var body = zones.map(function (z, n) {
+      return blocksXml(z.blocks, false, zoneWidth(z, pg)) + (n < zones.length - 1 ? '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>' + sectPr(z, n > 0) + '</w:pPr></w:p>' : '');
+    }).join('');
+    var sect = sectPr(zones[zones.length - 1], zones.length > 1);
     var NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"';
     var zip = new JSZip(), HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
     var exts = {}; media.forEach(function (f) { exts[f.ext] = MIME[f.ext] || 'application/octet-stream'; });
@@ -257,7 +273,7 @@
           else if (r.t === 'tbl') inner += tbl(r.table, al);
         });
         if (!inner) inner = '<span style="font-size:' + ((p.cs && p.cs.size) || 10) + 'pt">&nbsp;</span>';
-        return '<div style="text-align:' + al + ';margin:' + px(p.sb / 2) + ' ' + px(p.mr / 2) + ' ' + px(sp.after * 100) + ' ' + px(p.ml / 2) + ';' + (p.ind ? 'text-indent:' + px(p.ind / 2) + ';' : '') + 'line-height:' + (sp.line ? (sp.line / p.size).toFixed(3) : '1.3') + ';' + (p.brk === 'col' ? 'break-before:column;' : '') + (p.brk === 'page' ? 'break-before:column;' : '') + '">' + inner + '</div>';
+        return '<div style="text-align:' + al + ';margin:' + px(p.sb / 2) + ' ' + px(p.mr / 2) + ' ' + px(sp.after * 100) + ' ' + px(p.ml / 2) + ';' + (p.ind ? 'text-indent:' + px(p.ind / 2) + ';' : '') + 'line-height:' + (sp.line ? (sp.line / p.size).toFixed(3) : '1.3') + ';' + (p.brk === 'col' ? 'break-before:column;' : '') + '">' + inner + '</div>';
       }).join('');
     }
     function tbl(t, al) {
@@ -275,9 +291,14 @@
       });
       return x + '</table>';
     }
-    var pg = m.page, colW = (pg.w - pg.ml - pg.mr - (pg.cols - 1) * (pg.gap || 1134)) / pg.cols;
-    var html = '<div class="hwp-page" style="box-sizing:border-box;background:#fff;color:#000;width:' + px(pg.cols > 1 ? colW + pg.ml + pg.mr : pg.w) + ';padding:' + px(pg.mt) + ' ' + px(pg.mr) + ' ' + px(pg.mb) + ' ' + px(pg.ml) + ';word-break:keep-all;overflow-wrap:anywhere">' + blocks(m.blocks, colW, false) + '</div>';
-    return { html: html, width: (pg.cols > 1 ? colW + pg.ml + pg.mr : pg.w) / 7200 * 96, urls: urls };
+    var pg = m.page, pages = [[]], cur = { cols: pg.cols, gap: pg.gap, kind: pg.kind };
+    m.blocks.forEach(function (b) { if (b.brk === 'page' && pages[pages.length - 1].length) pages.push([]); pages[pages.length - 1].push(b); });
+    var html = '<div class="hwp-doc" style="width:' + px(pg.w) + '">' + pages.map(function (list) {
+      var zs = zonesOf(list, pg, cur); cur = zs[zs.length - 1];
+      return '<div class="hwp-page" style="box-sizing:border-box;background:#fff;color:#000;width:' + px(pg.w) + ';min-height:' + px(pg.h) + ';margin-bottom:14px;padding:' + px(pg.mt) + ' ' + px(pg.mr) + ' ' + px(pg.mb) + ' ' + px(pg.ml) + ';word-break:keep-all;overflow-wrap:anywhere">' +
+        zs.map(function (z) { return '<div' + (z.cols > 1 && z.kind !== 1 ? ' data-fill="auto"' : '') + ' style="' + (z.cols > 1 ? 'column-count:' + z.cols + ';column-gap:' + px(z.gap || 1134) + ';column-fill:balance;' : '') + '">' + blocks(z.blocks, zoneWidth(z, pg), false) + '</div>'; }).join('') + '</div>';
+    }).join('') + '</div>';
+    return { html: html, width: pg.w / 7200 * 96, urls: urls };
   }
   return { buildModel: buildModel, toDocx: toDocx, toHtml: toHtml, docInfo: docInfo };
 });

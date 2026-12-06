@@ -186,6 +186,18 @@
   /* 칸 목록에 맞춰 표 정보(행 수·열 수·행마다 칸 수)를 다시 적는다 */
   function fixTable(R, ci) {
     var t = tableInfo(R, ci); if (t.ti < 0) return;
+    (function () {   // 한 칸짜리 행(표 제목 행)은 다른 행의 칸 수·너비에 맞춰 표 전체로 넓힌다
+      var rows = {}, cover = {}, full = 0, cols = 0;
+      t.cells.forEach(function (c) { (rows[c.row] = rows[c.row] || []).push(c); for (var a = 0; a < c.rs; a++) cover[c.row + a] = (cover[c.row + a] || 0) + c.cs; });
+      Object.keys(rows).forEach(function (r) { var w = 0, n = 0; if (rows[r].length < 2) return; rows[r].forEach(function (c) { w += c.w; n = Math.max(n, c.col + c.cs); }); if (w > full) full = w; if (n > cols) cols = n; });
+      if (!cols) return;
+      Object.keys(rows).forEach(function (r) {
+        var c = rows[r][0], d = R[c.i].data;
+        if (rows[r].length !== 1 || c.col !== 0 || cover[r] !== c.cs || c.cs === cols) return;
+        w16(d, 12, cols); w32(d, 16, full); if (d.length >= 38) w32(d, 34, full);
+      });
+      t = tableInfo(R, ci);
+    })();
     var td = R[t.ti].data, oldRows = u16(td, 4), nRows = 0, nCols = 0, sizes = [];
     t.cells.forEach(function (c) { nRows = Math.max(nRows, c.row + 1); nCols = Math.max(nCols, c.col + c.cs); sizes[c.row] = (sizes[c.row] || 0) + 1; });
     var nd = new Uint8Array(td.length + (nRows - oldRows) * 2);
@@ -217,6 +229,20 @@
       });
       shift += list.length - 1;
     });
+    // 행 값에 w(칸 너비 비율)가 있고 칸 수와 맞으면 그 비율로 행 전체 너비를 다시 나눈다
+    var wa = scope.item && scope.item.w;
+    if (Array.isArray(wa)) {
+      var at = [], tot = 0, sum = 0, used = 0;
+      for (k = 0; k < out.length; k++) if (out[k].tag === T.LIST && out[k].level === L + 1) { at.push(k); tot += u32(out[k].data, 16); }
+      wa.forEach(function (x) { sum += Math.max(0, Number(x) || 0); });
+      if (at.length === wa.length && at.length > 1 && sum > 0) {
+        at.forEach(function (q, n) {
+          var nw = n === at.length - 1 ? tot - used : Math.max(300, Math.round(tot * Math.max(0, Number(wa[n]) || 0) / sum));
+          used += nw; w32(out[q].data, 16, nw); if (out[q].data.length >= 38) w32(out[q].data, 34, nw);
+        });
+        hit = true;
+      }
+    }
     return hit ? out : block;
   }
 
@@ -403,5 +429,5 @@
     }
     return out;
   }
-  return { open: open, save: save, fill: fill, fillRecords: fillRecords, fillScope: fillScope, fixLists: fixLists, paragraphs: paragraphs, paraText: paraText, subPara: subPara, setPara: setPara, expandRow: expandRow, tableInfo: tableInfo, fixTable: fixTable, expandTables: expandTables, isTable: isTable, end: end, clone: clone, setBin: setBin, put: put, parseRecords: parseRecords, buildRecords: buildRecords, T: T, u16: u16, u32: u32, w16: w16, w32: w32 };
+  return { open: open, save: save, fill: fill, fillRecords: fillRecords, fillScope: fillScope, fixLists: fixLists, paragraphs: paragraphs, paraText: paraText, writePara: writePara, subPara: subPara, setPara: setPara, expandRow: expandRow, tableInfo: tableInfo, fixTable: fixTable, expandTables: expandTables, isTable: isTable, end: end, clone: clone, setBin: setBin, put: put, parseRecords: parseRecords, buildRecords: buildRecords, T: T, u16: u16, u32: u32, w16: w16, w32: w32 };
 });
