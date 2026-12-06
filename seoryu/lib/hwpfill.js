@@ -402,7 +402,25 @@
     var find = CFB.find, out;
     CFB.find = function (c, path) { return path === MARK ? {} : find.apply(CFB, arguments); };
     try { CFB.utils.cfb_gc(doc.cfb); out = CFB.write(doc.cfb, { type: 'array' }); } finally { CFB.find = find; }
-    return bytes(out);
+    return fixAlloc(bytes(out));
+  }
+  /* 복합 파일의 할당표 끝 정리: 라이브러리는 파일 끝을 넘는 자리(FAT)와 작은 스트림 영역을 넘는 자리(mini FAT)를
+     '사슬 끝'으로 채우는데, 규격(MS-CFB)과 한글이 쓰는 값은 '빈 자리'(FFFFFFFF)다. 엄격한 프로그램도 열 수 있게 바꾼다. */
+  function fixAlloc(b) {
+    if (b.length < 1024 || u16(b, 30) !== 9) return b;   // 512바이트 섹터 파일만
+    var FREE = 0xFFFFFFFF, n = (b.length - 512) >>> 9, nfat = u32(b, 44), fatSecs = [], k, e, at, guard = 0;
+    for (k = 0; k < 109 && fatSecs.length < nfat; k++) fatSecs.push(u32(b, 76 + k * 4));
+    for (var ds = u32(b, 68); ds < n && fatSecs.length < nfat && guard++ < 100000; ds = u32(b, 512 + ds * 512 + 508))   // 큰 파일: FAT 섹터 목록이 이어지는 섹터(DIFAT)
+      for (e = 0; e < 127 && fatSecs.length < nfat; e++) fatSecs.push(u32(b, 512 + ds * 512 + e * 4));
+    function fat(i) { var sec = fatSecs[i >>> 7]; return sec == null || sec >= n ? FREE : u32(b, 512 + sec * 512 + (i & 127) * 4); }
+    for (k = 0; k < fatSecs.length; k++) if (fatSecs[k] < n) for (e = 0; e < 128; e++) if (k * 128 + e >= n) w32(b, 512 + fatSecs[k] * 512 + e * 4, FREE);
+    // mini FAT: 뿌리 항목의 크기로 작은 섹터 수를 알아낸다
+    var dir = u32(b, 48), mini = u32(b, 60);
+    if (dir >= n) return b;
+    var minis = Math.ceil(u32(b, 512 + dir * 512 + 120) / 64), idx = 0;
+    for (guard = 0; mini < n && guard++ < 100000; mini = fat(mini))
+      for (e = 0; e < 128; e++, idx++) { at = 512 + mini * 512 + e * 4; if (idx >= minis && u32(b, at) !== FREE) w32(b, at, FREE); }
+    return b;
   }
   function fill(template, data, images) {
     var doc = open(template);

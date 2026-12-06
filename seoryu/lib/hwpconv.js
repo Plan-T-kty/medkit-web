@@ -219,7 +219,9 @@
       var jc = ['left', 'left', 'right', 'center'][host.al] || 'left';
       var x = '<w:tbl><w:tblPr><w:tblW w:w="' + tw(t.cols.reduce(function (a, b) { return a + b; }, 0)) + '" w:type="dxa"/><w:jc w:val="' + jc + '"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>' + t.cols.map(function (w) { return '<w:gridCol w:w="' + tw(w) + '"/>'; }).join('') + '</w:tblGrid>';
       t.rows.forEach(function (row) {
-        x += '<w:tr><w:trPr><w:trHeight w:val="' + tw(row.h > 5669 ? row.h * 0.93 : row.h) + '" w:hRule="atLeast"/></w:trPr>';
+        // 한글처럼 줄 가운데에서 쪽·단이 나뉘지 않게 한다(표를 품은 큰 줄은 예외)
+        var whole = !row.cells.some(function (c) { return (c.blocks || []).some(function (b) { return (b.runs || []).some(function (r) { return r.t === 'tbl'; }); }); });
+        x += '<w:tr><w:trPr>' + (whole ? '<w:cantSplit/>' : '') + '<w:trHeight w:val="' + tw(row.h > 5669 ? row.h * 0.93 : row.h) + '" w:hRule="atLeast"/></w:trPr>';
         row.cells.forEach(function (c) {
           var w = 0; for (var k = c.col; k < c.col + c.cs; k++) w += t.cols[k] || 0;
           var bf = c.bf || {};
