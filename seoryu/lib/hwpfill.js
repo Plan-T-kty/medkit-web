@@ -133,14 +133,37 @@
   function truthy(v) { return Array.isArray(v) ? v.length > 0 : (typeof v === 'string' ? v.trim() !== '' : !!v); }
   function str(v) { return v == null || v === false ? '' : (Array.isArray(v) ? v.join('\n') : String(v)); }
   function deferred(scope, name) { return name.charAt(0) === '.' && scope.item === undefined; }   // 반복 안에서만 풀 수 있는 이름
+  /* {{^이름}} 바로 뒤의 개체(그림·표): 값이 없으면 그 개체를 뺀다. 자리 표시는 늘 지운다 */
+  var GATE = /\{\{\^([^{}]*)\}\}/;
+  function gateObjects(R, i, scope) {
+    for (var guard = 0; guard < 30; guard++) {
+      var t = paraText(R, i), m = GATE.exec(t.plain);
+      if (!m) return;
+      var name = m[1].trim();
+      if (deferred(scope, name)) return;
+      var at = m.index + m[0].length, drop = !truthy(lookup(scope, name)) && t.plain.charAt(at) === OBJ, ctrls = t.ctrls.slice(), q;
+      if (drop) {
+        var oi = 0, ext = 0, L = R[i].level;
+        for (q = 0; q < at; q++) if (t.plain.charAt(q) === OBJ) oi++;
+        for (q = 0; q < oi; q++) if (EXT[u16(ctrls[q], 0)]) ext++;
+        if (EXT[u16(ctrls[oi], 0)]) {   // 딸린 제어 기록(과 그 아래 기록)을 지운다
+          for (var j = i + 1, e = end(R, i), seen = 0; j < e; j++) if (R[j].tag === T.CTRL && R[j].level === L + 1 && seen++ === ext) { R.splice(j, end(R, j) - j); break; }
+        }
+        ctrls.splice(oi, 1);
+      }
+      var a = m.index < t.starts.length ? t.starts[m.index] : t.total, cutTo = at + (drop ? 1 : 0), b = cutTo < t.starts.length ? t.starts[cutTo] : t.total;
+      writePara(R, i, t.plain.slice(0, m.index) + t.plain.slice(cutTo), ctrls, function (p) { return p < a ? p : (p >= b ? p - (b - a) : a); });
+    }
+  }
   function fillScope(R, scope, from, to) {
     for (var i = (to == null ? R.length : to) - 1; i >= (from || 0); i--) {
       if (R[i].tag !== T.PH) continue;
+      gateObjects(R, i, scope);
       var nl = false;
       subPara(R, i, TOKEN, function (all, name) {
         name = name.trim();
         var c = name.charAt(0);
-        if (c === '*' || c === '@' || c === '?' || c === '|') return deferred(scope, name.slice(1).split('|')[0].trim()) ? null : '';
+        if (c === '*' || c === '@' || c === '?' || c === '|' || c === '^') return deferred(scope, name.slice(1).split('|')[0].trim()) ? null : '';
         if (deferred(scope, name) || name === '#' && scope.index === undefined) return null;
         var v = clean(str(lookup(scope, name)));
         if (v.indexOf('\n') >= 0) nl = true;
@@ -257,6 +280,7 @@
     if (!proto.length || t.ti < 0) return;
     var L = R[ci].level, spanners = proto.filter(function (c) { return c.rs > 1; });
     if (spanners.length && !items.length) items = [{}];
+    if (!items.length && t.cells.every(function (c) { return c.row === row; })) items = [{}];   // 표에 이 행뿐이면 빈 행 하나는 남긴다(행이 없는 표는 잘못된 파일)
     var first = proto[0].i, last = proto[proto.length - 1].e;
     var rowH = 0; proto.forEach(function (c) { if (c.rs === 1 && c.h > rowH) rowH = c.h; });
     var out = [], delta = items.length - 1;
@@ -422,10 +446,203 @@
       for (e = 0; e < 128; e++, idx++) { at = 512 + mini * 512 + e * 4; if (idx >= minis && u32(b, at) !== FREE) w32(b, at, FREE); }
     return b;
   }
+  /* ---------------- 표 칸 조판: 줄 배치(LINE_SEG)와 칸 높이 ----------------
+     한글이 저장한 파일은 칸 안 문단마다 줄 배치(몇 줄인지, 줄마다 어디서 시작하고 높이가 얼마인지)를 적어 두고,
+     프로그램들은 이것으로 칸 안 문단을 쌓고 행 높이를 정한다. 줄 배치가 없으면 문단이 한자리에 겹쳐 그려지는 프로그램이 있다.
+     그래서 칸 안 문단은 직접 줄을 나눠 적는다. 글자 너비는 넉넉하게(한글 1em, 빈칸 0.5em, 영문·숫자는 나눔스퀘어 네오 기준) 잡아
+     실제보다 일찍 줄을 바꾸는 일은 있어도 줄이 칸 밖으로 넘치거나 겹치는 일은 없게 한다. 칸 밖(본문) 문단은 한글이 스스로 나눈다. */
+  var ASCW = [243, 274, 427, 794, 667, 959, 719, 238, 384, 384, 500, 653, 228, 460, 237, 451, 713, 458, 673, 689, 716, 674, 691, 631, 716, 691, 277, 277, 593, 623, 593, 550, 996, 758, 736, 750, 766, 633, 598, 759, 773, 235, 440, 673, 583, 962, 768, 781, 696, 811, 718, 687, 698, 768, 769, 1074, 703, 683, 652, 398, 452, 398, 600, 550, 600, 596, 653, 607, 653, 628, 426, 648, 633, 267, 309, 554, 235, 938, 633, 638, 623, 653, 400, 569, 408, 633, 588, 908, 550, 576, 568, 410, 264, 410, 634];   // 글자 32~126의 너비(전각의 1/1000), 나눔스퀘어 네오
+  var GENW = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584];   // 너비를 모르는 글꼴의 영문·숫자(일반적인 고딕 글꼴 값)
+  var NARROW = { 0xB7: 270, 0x2022: 500, 0x2018: 210, 0x2019: 210, 0x201C: 360, 0x201D: 360, 0x2026: 780, 0x2013: 610, 0x2014: 730 };   // 좁은 문장부호(나눔스퀘어 네오)
+  var EXT = { 1: 1, 2: 1, 3: 1, 11: 1, 12: 1, 14: 1, 15: 1, 16: 1, 17: 1, 18: 1, 21: 1, 22: 1, 23: 1 };   // 딸린 제어 기록(CTRL_HEADER)이 있는 제어 문자
+  var NOSTART = '.,!?:;)]}%\u00B7\u2027\u2019\u201D\u3001\u3002\u300D\u300F\u3009\u300B\u3011\uFF09\uFF0C\uFF0E~', NOEND = '([{\u2018\u201C\u300C\u300E\u3008\u300A\u3010\uFF08';
+  function i32(d, o) { return u32(d, o) | 0; }
+  function i8(v) { return (v << 24) >> 24; }
+  /* 글자 모양(글꼴·크기·장평·자간·굵기)과 문단 모양(여백·줄 간격·줄 나눔 기준).
+     글자 모양은 한글용(h)과 영문·숫자용(l) 값을 따로 둔다. nsn: 나눔스퀘어 네오(글자 너비를 아는 글꼴) */
+  function docShapes(doc) {
+    var e = CFB.find(doc.cfb, '/DocInfo'), out = { cs: [], ps: [] }, counts = [], fonts = [[], [], [], [], [], [], []], fi = 0;
+    if (!e) return out;
+    var raw = bytes(e.content);
+    parseRecords(doc.compressed ? pako.inflateRaw(raw) : raw).forEach(function (r) {
+      var d = r.data, k;
+      if (r.tag === 17) { for (k = 0; k < 8 && k * 4 + 4 <= d.length; k++) counts.push(u32(d, k * 4)); }
+      else if (r.tag === 19 && d.length >= 3) {
+        var lang = 0, acc = 0, nm = '', len = u16(d, 1);
+        for (k = 1; k <= 7; k++) { acc += counts[k] || 0; if (fi < acc) { lang = k - 1; break; } }
+        for (k = 0; k < len && 3 + k * 2 + 1 < d.length; k++) nm += String.fromCharCode(u16(d, 3 + k * 2));
+        fonts[lang].push(nm); fi++;
+      } else if (r.tag === 21 && d.length >= 50) {
+        var at = u32(d, 46), base = Math.max(100, i32(d, 42)), NSN = /나눔스퀘어 ?네오|NanumSquare ?Neo/i;
+        var one = function (slot) { var nm = fonts[slot][u16(d, slot * 2)] || ''; return { size: base * (d[28 + slot] || 100) / 100, k: (d[14 + slot] || 100) / 100 * (1 + i8(d[21 + slot]) / 100), nsn: NSN.test(nm), mono: /체$/.test(nm), heavy: /Bold|Heavy/i.test(nm) }; };
+        out.cs.push({ h: one(0), l: one(1), bold: !!(at & 2), fontSpace: !!(at & 0x2000000) });
+      } else if (r.tag === 25 && d.length >= 28) {
+        var a = u32(d, 0);
+        out.ps.push({ byChar: !!(a & 0x80), latinChar: ((a >> 5) & 3) === 2, ml: i32(d, 4) / 2, mr: i32(d, 8) / 2, ind: i32(d, 12) / 2, sb: i32(d, 16) / 2, sa: i32(d, 20) / 2, lsType: a & 3, ls: d.length >= 54 ? u32(d, 50) : i32(d, 24) });
+      }
+    });
+    return out;
+  }
+  /* 글자 너비(hwpunit). 한글이 줄을 나눌 때 쓰는 값과 맞춘다: 글꼴의 글자 너비 × 크기 × 장평 × (1 + 자간),
+     빈칸은 반각(글꼴에 어울리는 빈칸을 쓰면 글꼴의 빈칸). 너비를 모르는 글꼴은 넉넉하게 잡는다(한글 전각, 영문·숫자는 나눔스퀘어 네오 값) */
+  function glyphWidth(c, cs) {
+    var f = c < 0x250 && c !== 32 ? cs.l : cs.h, bold = cs.bold || f.heavy, b;
+    if (c === 32 || c === 30 || c === 31) b = cs.fontSpace && f.nsn ? 250 : 500;
+    else if (c < 127) b = f.mono ? 500 : ((f.nsn ? ASCW : GENW)[c - 32] || 600) * (bold ? 1.05 : 1);
+    else if (NARROW[c]) b = f.nsn ? NARROW[c] : Math.max(NARROW[c], 500);
+    else if (c >= 0xAC00 && c <= 0xD7A3) b = f.nsn ? 948 * (cs.bold ? 1.01 : 1) : 1000;
+    else b = c < 0x1100 && c < 0x2000 ? 750 : 1000;
+    return b / 1000 * f.size * f.k;
+  }
+  function wide(c) { return c >= 0x1100; }
+  /* 문단 k 를 너비 avail 인 칸에 놓았을 때의 줄들. y 는 이 문단이 시작하는 세로 위치(칸 안쪽 위에서부터) */
+  function layoutPara(R, k, sh, avail, y) {
+    var L = R[k].level, e = end(R, k), d = hasText(R, k) ? R[k + 1].data : null, n = d ? d.length >> 1 : 0, shapes = [], ctrls = [], j, q;
+    for (j = k + 1; j < e; j++) {
+      if (R[j].level !== L + 1) continue;
+      if (R[j].tag === T.PCS) for (q = 0; q + 8 <= R[j].data.length; q += 8) shapes.push([u32(R[j].data, q), u32(R[j].data, q + 4)]);
+      else if (R[j].tag === T.CTRL) ctrls.push(j);
+    }
+    var ps = sh.ps[u16(R[k].data, 8)] || { ml: 0, mr: 0, ind: 0, sb: 0, sa: 0, lsType: 0, ls: 160 }, ONE = { size: 1000, k: 1, nsn: false, mono: false, heavy: false }, DEF = { h: ONE, l: ONE, bold: false, fontSpace: false };
+    function fsize(cs, c) { return (c != null && c < 0x250 && c !== 32 ? cs.l : cs.h).size; }
+    function shapeAt(pos) { var id = shapes.length ? shapes[0][1] : 0; for (var x = 0; x < shapes.length && shapes[x][0] <= pos; x++) id = shapes[x][1]; return sh.cs[id] || DEF; }
+    // 글자·개체를 하나씩 늘어놓는다: p 글자 위치, w 너비, h 높이(글자 크기 또는 개체 높이), f 글자 크기, sp 빈칸, br 강제 줄 바꿈
+    var items = [], pos = 0, ci = 0;
+    while (pos < n) {
+      var c = u16(d, pos * 2), cs = shapeAt(pos);
+      if (c === 13) break;
+      if (c === 10) { items.push({ p: pos, w: 0, h: fsize(cs), f: fsize(cs), br: true }); pos++; continue; }
+      if (c === 9) { items.push({ p: pos, w: 0, h: fsize(cs), f: fsize(cs), tab: true, c: 9 }); pos += 8; continue; }
+      if (CTRL8[c]) {
+        var it = { p: pos, w: 0, h: 0, f: fsize(cs), c: 0 };
+        if (EXT[c]) {
+          var cj = ctrls[ci++], cd = cj != null ? R[cj].data : null, id = cd && cd.length >= 4 ? u32(cd, 0) : 0;
+          if (c === 11 && cd && cd.length >= 36 && (id === TBL || id === 0x67736f20) && (u32(cd, 4) & 1)) { it.w = u32(cd, 16) + u16(cd, 28) + u16(cd, 30); it.h = u32(cd, 20) + u16(cd, 32) + u16(cd, 34); it.obj = true; }
+        }
+        items.push(it); pos += 8; continue;
+      }
+      if (c < 32 && c !== 24 && c !== 30 && c !== 31) { pos++; continue; }
+      if (c === 24) c = 45;
+      items.push({ p: pos, w: glyphWidth(c, cs), h: fsize(cs, c), f: fsize(cs, c), sp: c === 32, c: c }); pos++;
+    }
+    var x0 = Math.max(0, ps.ml), segW = Math.max(200, avail - Math.max(0, ps.ml) - Math.max(0, ps.mr)), lines = [], li = 0, w = 0, bk = -1, first = true, m;
+    function room() { return Math.max(200, segW - (first ? Math.max(0, ps.ind) : Math.max(0, -ps.ind))); }
+    function close(to) { lines.push([li, to]); li = to; first = false; bk = -1; w = 0; for (var z = li; z < m; z++) w += items[z].w; }
+    for (m = 0; m < items.length; m++) {
+      var t = items[m], prev = m > li ? items[m - 1] : null;
+      if (t.br) { m++; close(m); m--; continue; }
+      if (t.tab) { t.w = (Math.floor(w / 4000) + 1) * 4000 - w; }
+      if (t.sp) { w += t.w; continue; }
+      if (prev) {   // 여기서 줄을 바꿔도 되는가
+        var can = prev.sp || prev.tab || prev.obj || t.obj;
+        if (!can && ps.byChar) can = (wide(t.c) || wide(prev.c) || ps.latinChar) && NOSTART.indexOf(String.fromCharCode(t.c)) < 0 && NOEND.indexOf(String.fromCharCode(prev.c)) < 0;
+        if (can) bk = m;
+      }
+      while (w + t.w > room() + 0.5 && m > li) {   // 넘치면 줄을 바꾼다: 바꿀 수 있는 자리(bk)가 있으면 거기서, 없으면(긴 낱말) 이 글자 앞에서
+        var at = bk > li ? bk : m;
+        close(at);
+      }
+      w += t.w;
+    }
+    if (li < items.length || !lines.length) lines.push([li, items.length]);
+    var segs = [], yy = y + Math.max(0, ps.sb), bottom = yy, defSize = fsize(shapeAt(0)), endSize = fsize(shapeAt(n ? pos : 0));   // endSize: 문단 끝 표시의 글자 크기(마지막 줄 높이에 들어간다)
+    lines.forEach(function (ln) {
+      var h = 0, f = 0, z;
+      for (z = ln[0]; z < ln[1]; z++) { if (items[z].h > h) h = items[z].h; if (!items[z].obj && items[z].f > f) f = items[z].f; }
+      if (ln === lines[lines.length - 1]) { if (endSize > f) f = endSize; if (endSize > h) h = endSize; }
+      if (!f) f = ln[0] < items.length ? items[ln[0]].f : (items.length ? items[items.length - 1].f : defSize);
+      if (!h) h = f;
+      h = Math.round(h); f = Math.round(f);
+      var sp = ps.lsType === 0 ? Math.round(f * (ps.ls - 100) / 100) : ps.lsType === 2 ? Math.round(ps.ls / 2) : Math.max(0, Math.round(ps.ls / 2) - h);
+      var start = ln[0] < items.length ? items[ln[0]].p : Math.max(0, n - 1);
+      segs.push([segs.length ? start : 0, yy, h, h, Math.round(h * 0.85), sp, x0, segW, 0x60000]);
+      bottom = yy + h; yy += h + sp;
+    });
+    return { segs: segs, y: yy + Math.max(0, ps.sa), bottom: bottom };
+  }
+  /* 세로쓰기 칸의 문단: 줄을 나누지 않고 한 줄로 둔다(줄 길이는 칸 높이 — 행 높이가 정해진 뒤 채운다) */
+  function layoutVertical(R, k, sh, y) {
+    var L = R[k].level, e = end(R, k), ps = sh.ps[u16(R[k].data, 8)] || { sb: 0, sa: 0, lsType: 0, ls: 160 }, f = 0, j, q;
+    for (j = k + 1; j < e; j++) if (R[j].level === L + 1 && R[j].tag === T.PCS) for (q = 0; q + 8 <= R[j].data.length; q += 8) { var cs = sh.cs[u32(R[j].data, q + 4)]; if (cs && cs.h.size > f) f = cs.h.size; }
+    f = Math.round(f || 1000);
+    var sp = ps.lsType === 0 ? Math.round(f * (ps.ls - 100) / 100) : ps.lsType === 2 ? Math.round(ps.ls / 2) : Math.max(0, Math.round(ps.ls / 2) - f), yy = y + Math.max(0, ps.sb);
+    return { segs: [[0, yy, f, f, Math.round(f * 0.5), sp, 0, 0, 0x60000]], y: yy + f + sp + Math.max(0, ps.sa), bottom: yy + f };
+  }
+  function putSegs(R, k, segs) {
+    var L = R[k].level, e = end(R, k), at = k + 1, j;
+    for (j = e - 1; j > k; j--) if (R[j].level === L + 1 && R[j].tag === T.PLS) R.splice(j, 1);
+    e = end(R, k);
+    for (j = k + 1; j < e; j++) if (R[j].level === L + 1 && (R[j].tag === T.PT || R[j].tag === T.PCS)) at = j + 1;
+    var data = new Uint8Array(segs.length * 36);
+    segs.forEach(function (s, x) { for (var f = 0; f < 9; f++) w32(data, x * 36 + f * 4, s[f] >>> 0); });
+    R.splice(at, 0, { tag: T.PLS, level: L + 1, data: data });
+    w16(R[k].data, 16, segs.length);
+  }
+  /* 글상자와 머리말·꼬리말 안의 문단에도 줄 배치를 적는다(크기는 건드리지 않는다) */
+  function layoutBoxes(R, sh) {
+    for (var i = R.length - 1; i >= 0; i--) {
+      if (R[i].tag !== T.LIST) continue;
+      var L = R[i].level, d = R[i].data, j = i - 1, avail = 0, vert = (d.length >= 8 ? u32(d, 4) & 7 : 0) !== 0, vlen = 0;
+      while (j >= 0 && R[j].level >= L) j--;
+      if (j < 0) continue;
+      if (R[j].tag === 76 && d.length >= 20) { avail = u32(d, 16) - u16(d, 8) - u16(d, 10); var g = j; while (g >= 0 && !(R[g].tag === T.CTRL && R[g].level < R[j].level)) g--; if (g >= 0 && R[g].data.length >= 24) vlen = u32(R[g].data, 20) - u16(d, 12) - u16(d, 14); }   // 글상자
+      else if (R[j].tag === T.CTRL && R[j].data.length >= 4 && (u32(R[j].data, 0) === 0x68656164 || u32(R[j].data, 0) === 0x666f6f74) && d.length >= 12) avail = u32(d, 8);   // 머리말·꼬리말
+      else continue;
+      if (avail < 200 || avail > 1000000) continue;
+      var y = 0, todo = [];
+      for (var k = i + 1; k < R.length && R[k].level >= L; k++) {
+        if (R[k].level !== L) continue;
+        if (R[k].tag !== T.PH) break;
+        var out = vert ? layoutVertical(R, k, sh, y) : layoutPara(R, k, sh, avail, y);
+        if (vert) out.segs.forEach(function (sg) { sg[7] = Math.max(200, vlen); });
+        y = out.y; todo.push([k, out.segs]);
+      }
+      todo.reverse().forEach(function (p) { putSegs(R, p[0], p[1]); });
+    }
+  }
+  /* 모든 표(안쪽 표부터)의 칸에 줄 배치를 적고, 칸 높이·표 높이를 내용이 들어갈 만큼으로 맞춘다 */
+  function layoutCells(R, sh) {
+    layoutBoxes(R, sh);
+    for (var i = R.length - 1; i >= 0; i--) {
+      if (!isTable(R[i])) continue;
+      var t = tableInfo(R, i);
+      if (t.ti < 0 || !t.cells.length || R[t.ti].data.length < 18) continue;
+      var td = R[t.ti].data, tm = [u16(td, 10), u16(td, 12), u16(td, 14), u16(td, 16)], need = [], todo = [], rh = [], a;
+      t.cells.forEach(function (c, x) {
+        var d = R[c.i].data, m = (u32(d, 4) & 0x10000) && d.length >= 32 ? [u16(d, 24), u16(d, 26), u16(d, 28), u16(d, 30)] : tm;
+        var avail = Math.max(200, c.w - m[0] - m[1]), y = 0, bottom = 0, L = R[c.i].level, vert = (u32(d, 4) & 7) !== 0;
+        for (var k = c.i + 1; k < c.e; k++) {
+          if (R[k].tag !== T.PH || R[k].level !== L) continue;
+          var out = vert ? layoutVertical(R, k, sh, y) : layoutPara(R, k, sh, avail, y);
+          y = out.y; bottom = out.bottom; todo.push([k, out.segs, vert ? x : -1, m[2] + m[3]]);
+        }
+        need[x] = vert ? c.h : Math.max(c.h, m[2] + bottom + m[3]);   // 세로쓰기 칸은 행을 늘리지 않는다
+        for (a = 0; a < c.rs; a++) if (rh[c.row + a] == null) rh[c.row + a] = 0;
+      });
+      // 행의 실제 높이 = max(칸에 적힌 최소 높이, 내용 높이 + 위아래 여백). 한글처럼 칸의 최소 높이는 그대로 두고 표 전체 높이만 실제 값으로 적는다
+      t.cells.forEach(function (c, x) { if (c.rs === 1 && need[x] > rh[c.row]) rh[c.row] = need[x]; });
+      t.cells.forEach(function (c, x) {   // 여러 행에 걸친 칸이 더 크면 모자란 만큼을 마지막 행에 더한다
+        if (c.rs < 2) return;
+        var sum = 0; for (a = 0; a < c.rs; a++) sum += rh[c.row + a];
+        if (need[x] > sum) rh[c.row + c.rs - 1] += need[x] - sum;
+      });
+      var total = 0, protect = !!(u32(R[i].data, 4) & 0x100000);   // '크기 보호'가 걸린 표(라벨 용지 등)는 높이를 건드리지 않는다
+      rh.forEach(function (h) { total += h || 0; });
+      if (!protect && total > 0 && R[i].data.length >= 24) w32(R[i].data, 20, total);
+      todo.forEach(function (p) {   // 세로쓰기 칸의 줄 길이 = 칸의 실제 높이 − 위아래 여백
+        if (p[2] < 0) return;
+        var c = t.cells[p[2]], h = 0; for (a = 0; a < c.rs; a++) h += rh[c.row + a] || 0;
+        p[1].forEach(function (sg) { sg[7] = Math.max(200, (protect ? c.h : Math.max(c.h, h)) - p[3]); });
+      });
+      todo.sort(function (p, q) { return q[0] - p[0]; }).forEach(function (p) { putSegs(R, p[0], p[1]); });
+    }
+  }
   function fill(template, data, images) {
     var doc = open(template);
     doc.sections.forEach(function (s) { fillRecords(s.recs, data || {}); });
     Object.keys(images || {}).forEach(function (name) { if (images[name]) setBin(doc, name, images[name]); });
+    var sh = docShapes(doc);
+    doc.sections.forEach(function (s) { layoutCells(s.recs, sh); });
     return save(doc);
   }
   /* BinData/이름 의 그림을 바꾼다(원본과 같은 형식의 파일이어야 한다) */
@@ -447,5 +664,5 @@
     }
     return out;
   }
-  return { open: open, save: save, fill: fill, fillRecords: fillRecords, fillScope: fillScope, fixLists: fixLists, paragraphs: paragraphs, paraText: paraText, writePara: writePara, subPara: subPara, setPara: setPara, expandRow: expandRow, tableInfo: tableInfo, fixTable: fixTable, expandTables: expandTables, isTable: isTable, end: end, clone: clone, setBin: setBin, put: put, parseRecords: parseRecords, buildRecords: buildRecords, T: T, u16: u16, u32: u32, w16: w16, w32: w32 };
+  return { open: open, save: save, fill: fill, fillRecords: fillRecords, fillScope: fillScope, fixLists: fixLists, paragraphs: paragraphs, paraText: paraText, writePara: writePara, docShapes: docShapes, layoutCells: layoutCells, layoutPara: layoutPara, subPara: subPara, setPara: setPara, expandRow: expandRow, tableInfo: tableInfo, fixTable: fixTable, expandTables: expandTables, isTable: isTable, end: end, clone: clone, setBin: setBin, put: put, parseRecords: parseRecords, buildRecords: buildRecords, T: T, u16: u16, u32: u32, w16: w16, w32: w32 };
 });

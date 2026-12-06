@@ -105,7 +105,9 @@
       var t = H.tableInfo(R, cj), td = R[t.ti].data, nRows = u16(td, 4), nCols = u16(td, 6), cells = [];
       t.cells.forEach(function (c) {
         var d = R[c.i].data, bf = info.bf[u16(d, 32) - 1] || {};
-        cells.push({ col: c.col, row: c.row, cs: c.cs, rs: c.rs, w: c.w, h: c.h, va: (u32(d, 4) >> 5) & 3, pad: [u16(d, 24), u16(d, 26), u16(d, 28), u16(d, 30)], bf: bf, blocks: parseList(R, c.i + 1, c.e, R[c.i].level) });
+        // 칸 안 여백: 칸에 '안 여백 지정'이 켜져 있을 때만 칸의 값, 아니면 표의 기본 안 여백
+        var pad = (u32(d, 4) & 0x10000) || td.length < 18 ? [u16(d, 24), u16(d, 26), u16(d, 28), u16(d, 30)] : [u16(td, 10), u16(td, 12), u16(td, 14), u16(td, 16)];
+        cells.push({ col: c.col, row: c.row, cs: c.cs, rs: c.rs, w: c.w, h: c.h, va: (u32(d, 4) >> 5) & 3, pad: pad, bf: bf, blocks: parseList(R, c.i + 1, c.e, R[c.i].level) });
       });
       var cols = [], k;
       cells.forEach(function (c) { if (c.cs === 1 && !cols[c.col]) cols[c.col] = c.w; });

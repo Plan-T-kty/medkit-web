@@ -36,7 +36,18 @@
     var st = styleOf(f, b), cells = cleanCells(b.cells), out = [];
     if (!cells.length) return out;
     var n = cells[0].length, w = st.w && st.w.length === n ? st.w : null, k;
-    if (!w) { w = []; for (k = 0; k < n; k++) { var m = 4; cells.forEach(function (r) { m = Math.max(m, Math.min(vis(r[k]), 34)); }); w.push(m + 2); } }
+    if (!w) {   // 칸 너비: 칸마다 가장 긴 낱말이 쪼개지지 않을 만큼은 먼저 주고, 남는 너비를 내용 길이에 비례해 나눈다
+      var tw = st.tw || 30000, pt = (st.pt || 10) / 10, pad = st.pad || 1250, need = [], len = [], sumNeed = 0, sumLen = 0;
+      for (k = 0; k < n; k++) {
+        var word = 0, vl = 4;
+        cells.forEach(function (r) {
+          String(r[k]).split(/\s+/).forEach(function (x) { var ww = 0; for (var q = 0; q < x.length; q++) { var c = x.charCodeAt(q); ww += c >= 0x1100 ? 1000 : (c >= 48 && c <= 57) || (c >= 65 && c <= 122) ? 720 : 480; } if (ww > word) word = ww; });
+          vl = Math.max(vl, Math.min(vis(r[k]), 40));
+        });
+        need[k] = Math.min(word * pt, tw * 0.6) + pad; len[k] = vl; sumNeed += need[k]; sumLen += vl;
+      }
+      w = need.map(function (x, q) { return Math.max(1, Math.round(sumNeed <= tw ? x + (tw - sumNeed) * len[q] / sumLen : x / sumNeed * tw)); });
+    }
     var useHead = !!st.head && b.head !== false, head = useHead ? cells[0] : null, body = useHead ? cells.slice(1) : cells, title = String(b.title || '').trim();
     function row(r) { return { a: r[0], r: r.slice(1), w: w }; }
     if (title && !st.title) out.push({ v: 'd', t: title });
@@ -79,6 +90,7 @@
       var v = vals[x.k];
       if (x.type === 'body') d[x.k] = parseBody(v, x);
       else if (x.type === 'lines') d[x.k] = parseLines(v, x);
+      else if (x.type === 'check') d[x.k] = v == null ? true : (v !== false && v !== 'false' && v !== 0);
       else if (x.type === 'rows') d[x.k] = (v || []).filter(function (r) { return x.cols.some(function (cl) { return String(r[cl.k] == null ? '' : r[cl.k]).trim(); }); }).map(function (r) { var o = {}; x.cols.forEach(function (cl) { o[cl.k] = r[cl.k] == null ? '' : String(r[cl.k]); }); return o; });
       else d[x.k] = v == null ? '' : String(v);
     });
@@ -96,10 +108,10 @@
   var FLAG = { w: 1150, h: 600, bg: '#B2B2B2' };
   /* 모임 자료의 표 모양 — 원본(25.5.11 팀장 모임)에 있던 표 네 가지 */
   var MEET_TABLES = [
-    { id: 't1', name: '명단 표 (제목 줄 + 구분 줄)', title: true, head: true, last: true },
-    { id: 't2', name: '조 편성 표 (첫 칸 좁게)', head: true, w: [7110, 27895] },
-    { id: 't3', name: '점검표 (쪽 너비로 넓게)', head: true, wide: true, w: [26605, 13590, 31985] },
-    { id: 't4', name: '일정표 (제목 줄, 구분 줄 없음)', title: true, head: false, w: [6500, 20910, 7510] }
+    { id: 't1', name: '명단 표 (제목 줄 + 구분 줄)', title: true, head: true, last: true, tw: 28785, pad: 1250 },
+    { id: 't2', name: '조 편성 표 (첫 칸 좁게)', head: true, w: [7110, 27895], tw: 35005, pad: 500 },
+    { id: 't3', name: '점검표 (쪽 너비로 넓게)', head: true, wide: true, w: [26605, 13590, 31985], tw: 72180, pt: 11, pad: 1950 },
+    { id: 't4', name: '일정표 (제목 줄, 구분 줄 없음)', title: true, head: false, w: [6500, 20910, 7510], tw: 34920, pad: 1250 }
   ];
   function meet(kind) {
     return [
@@ -169,7 +181,7 @@
       fields: [
         { k: 'title', label: '제목', def: function (c) { return j(c.no ? '제 ' + c.no + '차' : '', c.place, '단기 선교 제안서'); } },
         { k: 'note', label: '머리말(없으면 비움)', ph: '(단장님, 1~3번은 금일 컨펌을 부탁드립니다.)' },
-        { k: 'body', label: '제안 내용', type: 'body', hre: /^\d+\.\s/, styles: [{ id: 't', name: '표', head: true }], rows: 8, ph: '1. 제안 제목\n(1) 내용' },
+        { k: 'body', label: '제안 내용', type: 'body', hre: /^\d+\.\s/, styles: [{ id: 't', name: '표', head: true, tw: 53292, pad: 1250 }], rows: 8, ph: '1. 제안 제목\n(1) 내용' },
         { k: 'by', label: '제안자', def: function (c, me) { return me || ''; } }
       ] },
     { id: 'order', name: '전체 기도회 순서지', when: '6월 ~ 출발 전, 매주', tpl: 'order', hint: '표지·순서·광고·찬송가·성경 봉독까지 한 번에 채웁니다.',
@@ -194,7 +206,10 @@
         { k: 'notices', label: '광고', type: 'body', table: false, hre: /^[•◎■●]/, rows: 8, ph: '• 참가비 추가 부담금 입금 안내\n ⇨ 계좌번호: \n• 수하물 안내\n  - 개인짐 : 기내 반입용 캐리어' },
         { k: 'score', label: '찬송가 악보 그림', type: 'image', bin: 'BIN0001.jpg', w: 1427, h: 2103 },
         { k: 'verses', label: '성경 봉독 본문', type: 'lines', rows: 8, ph: '1 절 본문\n2 절 본문' },
-        { k: 'flag', label: '선교지 국기 그림', type: 'image', bin: 'BIN0004.jpg', w: FLAG.w, h: FLAG.h, bg: FLAG.bg, common: 'flag' }
+        { k: 'flag', label: '선교지 국기 그림', type: 'image', bin: 'BIN0004.jpg', w: FLAG.w, h: FLAG.h, bg: FLAG.bg, common: 'flag' },
+        { sec: '표지 아래 로고 (넣을 것만 고르기)' },
+        { k: 'logo_church', label: '교회 로고', type: 'check', def: function (c) { return c.logo_church !== false; } },
+        { k: 'logo_partner', label: '협력 기관 로고 (글로벌사랑나눔)', type: 'check', def: function (c) { return c.logo_partner !== false; } }
       ] },
     { id: 'pledge', name: '단기선교 참여자 서약서', when: '전체 모임 초반', tpl: 'pledge', hint: '선교지와 기간만 넣으면 배포용 서약서가 됩니다.',
       fields: [
@@ -286,7 +301,10 @@
     { k: 'theme', label: '주제', half: true, ph: '예수님의 증인들' }, { k: 'themeRef', label: '주제 말씀 장절', half: true, ph: '행 1:8' },
     { k: 'verse', label: '주제 말씀 본문', type: 'area', rows: 2 },
     { k: 'pastor', label: '인솔 목회자', half: true }, { k: 'leader', label: '단장', half: true }, { k: 'director', label: '선교부장', half: true },
-    { k: 'flag', label: '국기 그림 (나라를 고르면 자동, 다른 그림으로 바꿀 수도 있음)', type: 'image', w: FLAG.w, h: FLAG.h, bg: FLAG.bg }
+    { k: 'flag', label: '국기 그림 (나라를 고르면 자동, 다른 그림으로 바꿀 수도 있음)', type: 'image', w: FLAG.w, h: FLAG.h, bg: FLAG.bg },
+    { sec: '순서지 로고 (새 순서지의 기본값, 서류마다 바꿀 수 있음)' },
+    { k: 'logo_church', label: '교회 로고 넣기', type: 'check', def: true },
+    { k: 'logo_partner', label: '협력 기관 로고 넣기 (글로벌사랑나눔)', type: 'check', def: true }
   ];
   /* 나라 목록 (국기 그림은 flags/<코드>.png) */
   var COUNTRIES = 'gh:가나,ga:가봉,gy:가이아나,gm:감비아,gt:과테말라,gd:그레나다,gr:그리스,gn:기니,gw:기니비사우,na:나미비아,nr:나우루,ng:나이지리아,ss:남수단,za:남아프리카공화국,nl:네덜란드,np:네팔,no:노르웨이,nz:뉴질랜드,ne:니제르,ni:니카라과,tw:대만,kr:대한민국,dk:덴마크,dm:도미니카 연방,do:도미니카 공화국,de:독일,tl:동티모르,la:라오스,lr:라이베리아,lv:라트비아,ru:러시아,lb:레바논,ls:레소토,ro:루마니아,lu:룩셈부르크,rw:르완다,ly:리비아,lt:리투아니아,li:리히텐슈타인,mg:마다가스카르,mh:마셜 제도,mo:마카오,mw:말라위,my:말레이시아,ml:말리,mx:멕시코,mc:모나코,ma:모로코,mu:모리셔스,mr:모리타니,mz:모잠비크,me:몬테네그로,md:몰도바,mv:몰디브,mt:몰타,mn:몽골,us:미국,mm:미얀마,fm:미크로네시아,vu:바누아투,bh:바레인,bb:바베이도스,va:바티칸,bs:바하마,bd:방글라데시,bj:베냉,ve:베네수엘라,vn:베트남,be:벨기에,by:벨라루스,bz:벨리즈,ba:보스니아 헤르체고비나,bw:보츠와나,bo:볼리비아,bi:부룬디,bf:부르키나파소,bt:부탄,mk:북마케도니아,kp:북한,bg:불가리아,br:브라질,bn:브루나이,ws:사모아,sa:사우디아라비아,sm:산마리노,st:상투메 프린시페,sn:세네갈,rs:세르비아,sc:세이셸,lc:세인트루시아,vc:세인트빈센트 그레나딘,kn:세인트키츠 네비스,so:소말리아,sb:솔로몬 제도,sd:수단,sr:수리남,lk:스리랑카,se:스웨덴,ch:스위스,es:스페인,sk:슬로바키아,si:슬로베니아,sy:시리아,sl:시에라리온,sg:싱가포르,ae:아랍에미리트,am:아르메니아,ar:아르헨티나,is:아이슬란드,ht:아이티,ie:아일랜드,az:아제르바이잔,af:아프가니스탄,ad:안도라,al:알바니아,dz:알제리,ao:앙골라,ag:앤티가 바부다,er:에리트레아,sz:에스와티니,ee:에스토니아,ec:에콰도르,et:에티오피아,sv:엘살바도르,gb:영국,ye:예멘,om:오만,at:오스트리아,hn:온두라스,jo:요르단,ug:우간다,uy:우루과이,uz:우즈베키스탄,ua:우크라이나,iq:이라크,ir:이란,il:이스라엘,eg:이집트,it:이탈리아,in:인도,id:인도네시아,jp:일본,jm:자메이카,zm:잠비아,gq:적도 기니,ge:조지아,cn:중국,cf:중앙아프리카공화국,dj:지부티,zw:짐바브웨,td:차드,cz:체코,cl:칠레,cm:카메룬,cv:카보베르데,kz:카자흐스탄,qa:카타르,kh:캄보디아,ca:캐나다,ke:케냐,km:코모로,xk:코소보,cr:코스타리카,ci:코트디부아르,co:콜롬비아,cg:콩고공화국,cd:콩고민주공화국,cu:쿠바,kw:쿠웨이트,hr:크로아티아,kg:키르기스스탄,ki:키리바시,cy:키프로스,tj:타지키스탄,tz:탄자니아,th:태국,tg:토고,to:통가,tm:투르크메니스탄,tv:투발루,tn:튀니지,tr:튀르키예,tt:트리니다드 토바고,pa:파나마,py:파라과이,pk:파키스탄,pg:파푸아뉴기니,pw:팔라우,ps:팔레스타인,pe:페루,pt:포르투갈,pl:폴란드,fr:프랑스,fj:피지,fi:핀란드,ph:필리핀,hu:헝가리,au:호주,hk:홍콩'.split(',').map(function (x) { return x.split(':'); }).sort(function (a, b) { return a[1].localeCompare(b[1], 'ko'); });

@@ -1,7 +1,7 @@
 /* 선교 서류 — 내용만 넣으면 양식(한글·워드)으로 만들어 주고, 서류 처리 체크리스트를 팀과 함께 쓰는 웹앱 */
 (function () {
   'use strict';
-  var S = SEORYU, FORMS = S.FORMS, VERSION = '1.2.0', KEY = 'seoryu.db', SEED_AT = '2026-01-01T00:00:00.000Z';
+  var S = SEORYU, FORMS = S.FORMS, VERSION = '1.3.0', KEY = 'seoryu.db', SEED_AT = '2026-01-01T00:00:00.000Z';
   var NATIVE = window.SeoryuNative || null;   // 안드로이드 앱(APK) 안에서 열렸을 때만 있다
   var WEB_URL = 'https://plan-t-kty.github.io/medkit-web/seoryu/';   // 앱에서 만드는 초대 링크는 웹 버전 주소로 (앱에서는 로그인 화면에 붙여 넣는다)
   var MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', bmp: 'image/bmp', gif: 'image/gif' };
@@ -34,7 +34,7 @@
   function put(rec) { rec.updatedAt = new Date().toISOString(); rec.by = DB.me || rec.by || ''; rec.dirty = true; DB.recs[rec.id] = rec; saveDB(); queueSync(); }
   function info() {   // 공통 정보(비어 있는 칸은 기본값: 교회 이름 등)
     var r = DB.recs.info, d = (r && !r.deleted && r.data) || {}, out = {}, k;
-    S.COMMON.forEach(function (f) { if (f.k && typeof f.def === 'string') out[f.k] = f.def; });
+    S.COMMON.forEach(function (f) { if (f.k && f.def !== undefined && typeof f.def !== 'function') out[f.k] = f.def; });
     for (k in d) if (d[k] != null && d[k] !== '') out[k] = d[k];
     return out;
   }
@@ -435,6 +435,11 @@
     return h('div', { 'data-k': f.k }, h('div', { class: 'sub', style: 'margin:0 0 4px 2px', text: f.label }), h('div', { class: 'img' }, h('div', { class: 'th', style: cur ? 'background-image:url(flags/' + cur[0] + '.png)' : '' }),
       h('div', { class: 'grow' }, h('div', { style: 'font-weight:600', text: cur ? cur[1] : '고르지 않음' }), h('div', { class: 'row', style: 'margin-top:6px' }, h('button', { class: 'btn sm', type: 'button', text: '나라 고르기', onclick: pick })))));
   }
+  function checkField(f, vals, changed) {   // 넣을지 말지 고르는 칸
+    var cb = h('input', { type: 'checkbox', checked: vals[f.k] !== false });
+    cb.addEventListener('change', function () { vals[f.k] = cb.checked; changed(); });
+    return h('label', { class: 'chkline', 'data-k': f.k }, cb, f.label);
+  }
   function fieldsInto(box, fields, vals, changed, flagNote, commit) {
     var grid = null;
     fields.forEach(function (f) {
@@ -444,6 +449,7 @@
       if (f.type === 'rows') { if (!Array.isArray(vals[f.k])) vals[f.k] = []; el = rowsField(f, vals[f.k], changed); }
       else if (f.type === 'body' && f.table !== false) el = bodyField(f, vals, changed);
       else if (f.type === 'country') el = countryField(f, vals, commit || changed);
+      else if (f.type === 'check') el = checkField(f, vals, changed);
       else if (f.type === 'image') el = imageField(f, function () { return vals[f.k] || ''; }, function (id) { vals[f.k] = id; changed(); }, f.common ? flagNote : null);
       else el = field(f, vals[f.k], function (v) { vals[f.k] = v; changed(); });
       if (f.half) { if (!grid) { grid = h('div', { class: 'grid' }); box.appendChild(grid); } grid.appendChild(el); }
@@ -545,7 +551,7 @@
     main.appendChild(h('div', { class: 'card' }, field({ label: '내 이름 (누가 고쳤는지 표시)' }, DB.me, function (x) { DB.me = x.trim(); saveDB(); })));
     var c = h('div', { class: 'card' }, h('h2', { text: '공통 정보', style: 'margin-bottom:4px' }), h('div', { class: 'hint', style: 'margin:0 0 12px', text: '새 서류를 만들 때 자동으로 들어갑니다. 팀과 함께 씁니다.' }));
     var rec = DB.recs.info && !DB.recs.info.deleted ? DB.recs.info : { id: 'info', kind: 'info', title: '공통 정보', data: {} }, t2 = null;
-    S.COMMON.forEach(function (f) { if (f.k && typeof f.def === 'string' && (rec.data[f.k] == null || rec.data[f.k] === '')) rec.data[f.k] = f.def; });
+    S.COMMON.forEach(function (f) { if (f.k && f.def !== undefined && typeof f.def !== 'function' && (rec.data[f.k] == null || rec.data[f.k] === '')) rec.data[f.k] = f.def; });
     fieldsInto(c, S.COMMON, rec.data, function () { clearTimeout(t2); t2 = setTimeout(function () { rec.deleted = false; put(rec); }, 500); }, null, function () { clearTimeout(t2); rec.deleted = false; put(rec); render(); });
     main.appendChild(c);
     var imp = h('input', { type: 'file', accept: '.json,application/json', style: 'display:none' });
