@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f5f52">
+<meta name="robots" content="noindex,nofollow">
+<title>선교 서류</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root { --bg:#f3f5f4; --card:#fff; --ink:#17211e; --sub:#62706b; --line:#dfe5e2; --pri:#1f5f52; --pri-soft:#e3f0ec; --pri-ink:#fff; --warn:#a3470e; --warn-soft:#fdf0e3; --done:#8a9792; --shadow:0 1px 2px rgba(20,40,34,.06),0 4px 14px rgba(20,40,34,.05); }
+@media (prefers-color-scheme: dark) { :root { --bg:#101614; --card:#19211e; --ink:#e8eeeb; --sub:#9aa8a3; --line:#2a3531; --pri:#5fbda8; --pri-soft:#1d3a33; --pri-ink:#0c1512; --warn:#f0a868; --warn-soft:#3a2a1a; --done:#6d7a75; --shadow:none; } }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html,body { margin:0; }
+body { background:var(--bg); color:var(--ink); font:16px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif; padding-bottom:calc(64px + env(safe-area-inset-bottom)); }
+button,input,textarea,select { font:inherit; color:inherit; }
+button { cursor:pointer; }
+#top { position:sticky; top:0; z-index:5; display:flex; align-items:center; gap:10px; padding:10px 16px; padding-top:calc(10px + env(safe-area-inset-top)); background:var(--bg); border-bottom:1px solid var(--line); }
+#top h1 { font-size:18px; margin:0; letter-spacing:-.02em; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#top .back { border:0; background:none; font-size:16px; color:var(--pri); padding:6px 4px; margin-left:-4px; white-space:nowrap; }
+#state { border:1px solid var(--line); background:var(--card); border-radius:999px; padding:5px 11px; font-size:12.5px; color:var(--sub); display:flex; align-items:center; gap:6px; white-space:nowrap; }
+#state i { width:8px; height:8px; border-radius:50%; background:var(--done); display:inline-block; }
+#state.on i { background:#2e9e7f; } #state.warn i { background:#d8842a; } #state.busy i { background:#d8b12a; }
+main { max-width:760px; margin:0 auto; padding:14px 14px 30px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:14px; box-shadow:var(--shadow); padding:14px; margin-bottom:12px; }
+.card h2 { font-size:16.5px; margin:0; letter-spacing:-.01em; }
+.row { display:flex; align-items:center; gap:10px; }
+.grow { flex:1; min-width:0; }
+.sub { color:var(--sub); font-size:13px; }
+.step { flex:none; width:26px; height:26px; border-radius:50%; background:var(--pri-soft); color:var(--pri); font-size:13px; font-weight:700; display:grid; place-items:center; }
+.btn { border:1px solid var(--line); background:var(--card); border-radius:10px; padding:9px 13px; min-height:42px; font-size:14.5px; white-space:nowrap; }
+.btn.pri { background:var(--pri); border-color:var(--pri); color:var(--pri-ink); font-weight:600; }
+.btn.soft { background:var(--pri-soft); border-color:transparent; color:var(--pri); font-weight:600; }
+.btn.danger { color:#b3261e; }
+.btn.sm { min-height:34px; padding:5px 10px; font-size:13.5px; }
+.btn:disabled { opacity:.5; }
+.list { margin:10px -4px -4px; padding:0; list-style:none; }
+.list li { display:flex; align-items:center; gap:8px; padding:9px 8px; border-top:1px solid var(--line); border-radius:8px; cursor:pointer; }
+.list li:active { background:var(--pri-soft); }
+.list li b { font-weight:600; font-size:14.5px; }
+.chev { color:var(--sub); }
+.field { display:block; margin:0 0 12px; }
+.field > span { display:block; font-size:13px; color:var(--sub); margin:0 0 4px 2px; }
+.field input,.field textarea,.field select { width:100%; border:1px solid var(--line); border-radius:10px; background:var(--card); padding:10px 11px; outline:none; }
+.field textarea { resize:vertical; line-height:1.45; font-size:15px; }
+.field input:focus,.field textarea:focus,.field select:focus { border-color:var(--pri); box-shadow:0 0 0 3px var(--pri-soft); }
+.grid { display:grid; grid-template-columns:1fr 1fr; gap:0 10px; }
+.sec { margin:18px 2px 10px; font-size:14px; font-weight:700; color:var(--pri); display:flex; align-items:center; gap:8px; }
+.sec::after { content:""; flex:1; height:1px; background:var(--line); }
+.hint { font-size:12.5px; color:var(--sub); margin:-6px 2px 12px; }
+.rows .r { border:1px solid var(--line); border-radius:10px; padding:8px; margin-bottom:8px; display:grid; gap:6px; grid-template-columns:1fr 1fr auto; align-items:start; }
+.rows .r input,.rows .r textarea { width:100%; border:1px solid var(--line); border-radius:8px; background:var(--card); padding:7px 9px; font-size:14.5px; outline:none; min-width:0; }
+.rows .r textarea { grid-column:1 / 3; resize:vertical; }
+.rows .r .x { border:0; background:none; color:var(--sub); font-size:18px; padding:4px 6px; grid-row:1; grid-column:3; }
+.img { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+.img .th { width:64px; height:64px; border-radius:10px; border:1px dashed var(--line); background:var(--bg) center/contain no-repeat; flex:none; }
+#bar { position:fixed; left:0; right:0; bottom:calc(56px + env(safe-area-inset-bottom)); z-index:6; display:flex; gap:8px; padding:9px 12px; background:var(--bg); border-top:1px solid var(--line); justify-content:center; }
+#bar .btn { flex:1; max-width:240px; }
+#tabs { position:fixed; left:0; right:0; bottom:0; z-index:7; display:flex; background:var(--card); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
+#tabs button { flex:1; border:0; background:none; height:56px; font-size:13px; color:var(--sub); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; }
+#tabs button svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+#tabs button.on { color:var(--pri); font-weight:700; }
+.chk { display:flex; gap:10px; align-items:flex-start; padding:10px 4px; border-top:1px solid var(--line); }
+.chk:first-of-type { border-top:0; }
+.chk input[type=checkbox] { width:22px; height:22px; margin:2px 0 0; accent-color:var(--pri); flex:none; }
+.chk .t { font-size:15px; } .chk.done .t { color:var(--done); text-decoration:line-through; }
+.chip { display:inline-block; font-size:12px; border-radius:999px; padding:2px 9px; background:var(--pri-soft); color:var(--pri); border:0; margin:4px 4px 0 0; }
+.chip.plain { background:var(--bg); color:var(--sub); }
+.prog { height:8px; border-radius:99px; background:var(--line); overflow:hidden; margin-top:8px; } .prog i { display:block; height:100%; background:var(--pri); }
+.note { background:var(--warn-soft); color:var(--warn); border-radius:10px; padding:10px 12px; font-size:13.5px; margin-bottom:12px; }
+#mask { position:fixed; inset:0; z-index:20; background:rgba(8,14,12,.5); display:flex; align-items:flex-end; justify-content:center; }
+#mask[hidden] { display:none; }
+#sheet { background:var(--card); width:100%; max-width:760px; max-height:92vh; overflow:auto; border-radius:18px 18px 0 0; padding:16px 16px calc(18px + env(safe-area-inset-bottom)); }
+#sheet h3 { margin:0 0 12px; font-size:17px; }
+#sheet.wide { max-width:1100px; height:92vh; padding:12px; display:flex; flex-direction:column; }
+#pv { flex:1; overflow:auto; background:#8d9793; border-radius:10px; padding:10px; }
+#pv .hwp-page { box-shadow:0 2px 12px rgba(0,0,0,.25); transform-origin:0 0; }
+#toast { position:fixed; left:50%; bottom:calc(130px + env(safe-area-inset-bottom)); transform:translateX(-50%); z-index:30; background:#17211e; color:#fff; padding:9px 15px; border-radius:99px; font-size:14px; opacity:0; pointer-events:none; transition:opacity .2s; max-width:90vw; text-align:center; }
+#toast.on { opacity:.95; }
+@media (min-width:700px) { .grid.w3 { grid-template-columns:1fr 1fr 1fr; } }
+</style>
+</head>
+<body>
+<header id="top"><h1 id="title">선교 서류</h1><button id="state" type="button"><i></i><span>이 기기에만 저장</span></button></header>
+<main id="view"></main>
+<div id="bar" hidden></div>
+<nav id="tabs">
+  <button data-t="docs" type="button"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></svg>서류</button>
+  <button data-t="checks" type="button"><svg viewBox="0 0 24 24"><path d="M4 6l2 2 3-3M4 12l2 2 3-3M4 18l2 2 3-3M13 7h7M13 13h7M13 19h7"/></svg>체크리스트</button>
+  <button data-t="set" type="button"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.500 2 8 6"/></svg>팀·설정</button>
+</nav>
+<div id="mask" hidden><div id="sheet"></div></div>
+<div id="toast"></div>
+<script src="lib/pako.min.js"></script>
+<script src="lib/cfb.min.js"></script>
+<script src="lib/jszip.min.js"></script>
+<script src="lib/hwpfill.js"></script>
+<script src="lib/hwpconv.js"></script>
+<script src="forms.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

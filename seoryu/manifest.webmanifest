@@ -1,0 +1,2 @@
+{ "name": "선교 서류", "short_name": "선교 서류", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#f3f5f4", "theme_color": "#1f5f52", "lang": "ko",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }] }
