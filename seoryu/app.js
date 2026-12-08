@@ -1,7 +1,7 @@
 /* 선교 서류 — 내용만 넣으면 양식(한글·워드)으로 만들어 주고, 서류 처리 체크리스트를 팀과 함께 쓰는 웹앱 */
 (function () {
   'use strict';
-  var S = SEORYU, FORMS = S.FORMS, VERSION = '1.3.0', KEY = 'seoryu.db', SEED_AT = '2026-01-01T00:00:00.000Z';
+  var S = SEORYU, FORMS = S.FORMS, VERSION = '1.4.0', KEY = 'seoryu.db', SEED_AT = '2026-01-01T00:00:00.000Z';
   var NATIVE = window.SeoryuNative || null;   // 안드로이드 앱(APK) 안에서 열렸을 때만 있다
   var WEB_URL = 'https://plan-t-kty.github.io/medkit-web/seoryu/';   // 앱에서 만드는 초대 링크는 웹 버전 주소로 (앱에서는 로그인 화면에 붙여 넣는다)
   var MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', bmp: 'image/bmp', gif: 'image/gif' };
